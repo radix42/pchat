@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, FlatList, Alert, Share, KeyboardAvoidingView } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, TextInput, Pressable, FlatList, Alert, Share, Keyboard } from 'react-native';
 import { useTheme } from './theme';
 
 export default function Chat({ pc, room, back }) {
@@ -10,6 +10,18 @@ export default function Chat({ pc, room, back }) {
   const [editing, setEditing] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Keep the text box above the keyboard. KeyboardAvoidingView came up short on Android, so measure instead:
+  // the gap between the bottom of this screen and the top of the keyboard, both in window coordinates.
+  const box = useRef(null);
+  const [lift, setLift] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (e) => {
+      box.current?.measureInWindow((x, y, w, h) => setLift(Math.max(0, Math.round(y + h - e.endCoordinates.screenY))));
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => setLift(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -61,7 +73,7 @@ export default function Chat({ pc, room, back }) {
   const rows = [...pending.map((p) => ({ id: 'p' + p.at, pending: true, text: p.text, from: pc.key.address })), ...msgs];
 
   return (
-    <KeyboardAvoidingView style={s.screen} behavior="padding">
+    <View ref={box} collapsable={false} style={[s.screen, { paddingBottom: lift }]}>
       <View style={[s.row, s.pad, { alignItems: 'center' }]}>
         <Pressable onPress={back} style={{ flexShrink: 0, paddingVertical: 6 }}><Text style={s.text}>Back</Text></Pressable>
         {/* flex:1 and minWidth:0 let a long name shrink and end in "...", so the buttons on either side stay visible */}
@@ -101,6 +113,6 @@ export default function Chat({ pc, room, back }) {
         <TextInput style={[s.input, { flex: 1 }]} value={text} onChangeText={setText} placeholder="Message" placeholderTextColor={c.mut} onSubmitEditing={send} />
         <Pressable style={s.btn} onPress={send} disabled={busy}><Text style={s.btnText}>{editing ? 'Save' : 'Send'}</Text></Pressable>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }

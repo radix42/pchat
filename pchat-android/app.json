@@ -20,11 +20,11 @@
         }
       ]
     ],
+    "owner": "janedmercers-team",
     "extra": {
       "eas": {
-        "projectId": "f23d6f7d-0b13-4746-84f7-8cc98f46d9ad"
+        "projectId": "986485b6-cf64-4bb5-9593-64128d786bc6"
       }
-    },
-    "owner": "jane.d.mercer"
+    }
   }
 }
