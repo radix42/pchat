@@ -26,6 +26,12 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 4000);
 }
 
+const coin = (sat) => (sat / 1e8).toFixed(sat % 1e6 === 0 ? 2 : 4).replace(/\.?0+$/, '') || '0';
+function coinText(r) {
+  if (!r.coins) return '';
+  const { spendable, immature } = r.coins;
+  return ` · ${coin(spendable)} coins` + (immature ? ` (+${coin(immature)} maturing)` : '');
+}
 const short = (a) => (a ? a.slice(0, 8) : '?');
 
 function statusText(r) {
@@ -35,7 +41,7 @@ function statusText(r) {
     case 'starting': return 'Starting node…';
     case 'connecting': return 'Waiting for peers…';
     case 'syncing': return `Syncing ${r.blocks}/${r.longest}${peers}`;
-    case 'ready': return `${r.mining ? 'Mining' : 'Not mining'} · block ${r.blocks}${peers}`;
+    case 'ready': return `${r.mining ? 'Mining' : 'Not mining'} · block ${r.blocks}${peers}${coinText(r)}`;
     case 'unreachable': return 'Node not responding';
     case 'error': return r.error || 'Node failed to start';
     default: return 'Stopped';
@@ -187,7 +193,15 @@ function viewSettings() {
     h('h2', {}, `Gateways (port ${S.st.gatewayPort})`),
     h('p', { class: 'mut' }, `Used only to list public rooms, create rooms, and request starter coins. pchat contacts them on port ${S.st.gatewayPort} and nothing else on the web.`), gws,
     h('h2', {}, 'komodod.exe'),
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, kom), h('button', { onclick: async () => { const p = await call('pickKomodod'); if (p) kom.value = p; } }, 'Browse…')),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, kom), h('button', { onclick: async () => {
+      const p = await call('pickKomodod');
+      if (!p) return;
+      kom.value = p;
+      try { // save the path at once, so the Found/Not found line reflects it
+        S.st = await call('saveSettings', { gateways: s.gateways, komodod: p, threads: s.threads });
+        show('settings');
+      } catch (e) { msg.className = 'err'; msg.textContent = e.message; }
+    } }, 'Browse…')),
     h('p', { class: c.komodod ? 'ok' : 'warn' }, c.komodod ? 'Found.' : 'Not found yet.'),
     h('h2', {}, 'Zcash parameters'),
     h('p', { class: 'mut' }, `komodod needs these files in ${c.paramsDir}`),

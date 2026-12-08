@@ -26,6 +26,7 @@ export class PchatCore {
     this.client = null;
     this.scanners = new Map();
     this.errors = new Map(); // room id -> last start error
+    this.coins = new Map(); // room id -> { spendable, immature } in satoshis, refreshed every tick
     this.busy = false;
   }
 
@@ -98,7 +99,7 @@ export class PchatCore {
   }
   async saveSettings(s) {
     const gateways = [...new Set((s.gateways || []).map((g) => String(g).trim()).filter(Boolean).map(normalizeGateway))];
-    const komodod = String(s.komodod || '').trim();
+    const komodod = String(s.komodod || '').trim().replace(/^"(.*)"$/, '$1'); // tolerate a path pasted with quotes
     const threads = Math.max(1, Math.min(Math.floor(+s.threads) || 1, 8));
     this.settings.value = { gateways, komodod, threads };
     this.settings.save();
@@ -124,7 +125,7 @@ export class PchatCore {
     return this.rooms.map((r) => {
       const st = this.nodes.status(r.chain.name);
       const e = this.errors.get(r.id);
-      return { id: r.id, name: r.name, type: r.type, gateway: r.gateway, mining: r.mining !== false, ...st, ...(e ? { state: 'needs-setup', error: e } : {}) };
+      return { id: r.id, name: r.name, type: r.type, gateway: r.gateway, mining: r.mining !== false, ...st, coins: this.coins.get(r.id) || null, ...(e ? { state: 'needs-setup', error: e } : {}) };
     });
   }
 
@@ -205,6 +206,7 @@ export class PchatCore {
     this.vault.delete('rk_' + id);
     this.scanners.delete(id);
     this.errors.delete(id);
+    this.coins.delete(id);
     if (deleteData) fs.rmSync(path.join(this.userData, 'chains', r.chain.name), { recursive: true, force: true });
   }
 
@@ -230,6 +232,23 @@ export class PchatCore {
     return true;
   }
 
+  // Coins at this identity's address on one room's chain: spendable now, and mined but still maturing.
+  async balance(r) {
+    const name = r.chain.name;
+    const [list, tip] = await Promise.all([
+      this.nodes.call(name, 'getaddressutxos', [{ addresses: [this.key.address] }]),
+      this.nodes.call(name, 'getblockcount', []),
+    ]);
+    let spendable = 0, immature = 0;
+    for (const u of list) {
+      if (!(u.satoshis > 0)) continue;
+      let young = false;
+      if (tip - u.height + 1 <= 100) young = !!(await this.nodes.call(name, 'getrawtransaction', [u.txid, 1])).vin?.[0]?.coinbase;
+      if (young) immature += u.satoshis; else spendable += u.satoshis;
+    }
+    return { spendable, immature };
+  }
+
   // ---- background loop ----------------------------------------------------------------------------
   async tick() {
     if (this.busy) return;
@@ -239,6 +258,7 @@ export class PchatCore {
       for (const r of this.rooms) {
         const st = this.nodes.status(r.chain.name);
         if (st.blocks === undefined) continue;
+        try { this.coins.set(r.id, await this.balance(r)); } catch { /* node still indexing; keep the last figure */ }
         try { if (await this.scanner(r).update()) this.emit('messages', { roomId: r.id }); } catch { /* retry next tick */ }
       }
       this.emit('status', this.roomStatuses());

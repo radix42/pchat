@@ -19,14 +19,29 @@
     "@scure/bip39": "1.4.0"
   },
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.6.1",
+    "electron-builder": "^25.1.0"
   },
   "build": {
     "appId": "com.pchat.desktop",
     "productName": "pchat",
-    "files": ["main.js", "preload.cjs", "src/**", "renderer/**", "package.json"],
-    "win": { "target": "nsis" },
-    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true }
+    "files": [
+      "main.js",
+      "preload.cjs",
+      "src/**",
+      "renderer/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true
   }
 }

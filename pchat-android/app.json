@@ -6,10 +6,25 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "android": { "package": "com.pchat.app" },
+    "android": {
+      "package": "com.pchat.app"
+    },
     "plugins": [
       "expo-secure-store",
-      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
-    ]
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f23d6f7d-0b13-4746-84f7-8cc98f46d9ad"
+      }
+    },
+    "owner": "jane.d.mercer"
   }
 }

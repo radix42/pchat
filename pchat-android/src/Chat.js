@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, FlatList, Alert, Share, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, TextInput, Pressable, FlatList, Alert, Share, KeyboardAvoidingView } from 'react-native';
 import { useTheme } from './theme';
 
 export default function Chat({ pc, room, back }) {
@@ -61,11 +61,14 @@ export default function Chat({ pc, room, back }) {
   const rows = [...pending.map((p) => ({ id: 'p' + p.at, pending: true, text: p.text, from: pc.key.address })), ...msgs];
 
   return (
-    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={[s.row, s.pad, { justifyContent: 'space-between' }]}>
-        <Pressable onPress={back}><Text style={s.text}>Back</Text></Pressable>
-        <Text style={s.h1} numberOfLines={1}>{room.name}</Text>
-        {room.type === 'private' ? <Pressable onPress={invite}><Text style={s.text}>Invite</Text></Pressable> : <View style={{ width: 40 }} />}
+    <KeyboardAvoidingView style={s.screen} behavior="padding">
+      <View style={[s.row, s.pad, { alignItems: 'center' }]}>
+        <Pressable onPress={back} style={{ flexShrink: 0, paddingVertical: 6 }}><Text style={s.text}>Back</Text></Pressable>
+        {/* flex:1 and minWidth:0 let a long name shrink and end in "...", so the buttons on either side stay visible */}
+        <Text style={[s.h1, { flex: 1, minWidth: 0, textAlign: 'center', marginHorizontal: 8 }]} numberOfLines={1} ellipsizeMode="tail">{room.name}</Text>
+        {room.type === 'private'
+          ? <Pressable onPress={invite} style={{ flexShrink: 0, paddingVertical: 6 }}><Text style={s.text}>Invite</Text></Pressable>
+          : <View style={{ width: 40 }} />}
       </View>
       {!!err && (
         <View style={[s.row, { paddingHorizontal: 16 }]}>
