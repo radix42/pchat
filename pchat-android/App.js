@@ -8,6 +8,7 @@ import { useTheme } from './src/theme';
 import Setup from './src/Setup';
 import Home from './src/Home';
 import Chat from './src/Chat';
+import KeyboardLift from './src/KeyboardLift';
 
 function Root() {
   const { s } = useTheme();
@@ -75,7 +76,7 @@ export default function App() {
   const { s } = useTheme();
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={s.screen}><Root /></SafeAreaView>
+      <SafeAreaView style={s.screen}><KeyboardLift><Root /></KeyboardLift></SafeAreaView>
     </SafeAreaProvider>
   );
 }
