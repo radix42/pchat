@@ -1,4 +1,4 @@
-// Thin client for the pchat gateway's HTTP and WebSocket API.
+// Thin client for the pchat gateway's HTTP and WebSocket API (v2, multi-chain).
 export class Gateway {
   constructor(base, fetchImpl = globalThis.fetch.bind(globalThis)) {
     this.base = base.replace(/\/$/, '');
@@ -9,19 +9,20 @@ export class Gateway {
       method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
     });
     const j = await res.json();
-    if (!res.ok) throw new Error(j.error || `Gateway error ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(j.error || `Gateway error ${res.status}`), { status: res.status });
     return j;
   }
+  chains() { return this.req('GET', '/chains'); }
+  tip(chain) { return this.req('GET', `/chains/${chain}/tip`); }
+  account(chain, address) { return this.req('GET', `/chains/${chain}/accounts/${encodeURIComponent(address)}`); }
+  broadcast(chain, hex) { return this.req('POST', `/chains/${chain}/tx`, { hex }); }
+  messages(chain, tags, from = 0) { return this.req('POST', `/chains/${chain}/messages`, { tags, from }); }
+  faucet(chain, address) { return this.req('POST', `/chains/${chain}/faucet`, { address }); }
   directory() { return this.req('GET', '/directory'); }
   room(id) { return this.req('GET', `/rooms/${id}`); }
   createRoom(b) { return this.req('POST', '/rooms', b); }
-  faucet(id, address) { return this.req('POST', `/rooms/${id}/faucet`, { address }); }
-  invite(id) { return this.req('POST', `/rooms/${id}/invites`, {}); }
+  invite(chain) { return this.req('POST', '/invites', { chain }); }
   redeem(token, address) { return this.req('POST', '/invites/redeem', { token, address }); }
-  utxos(id, address) { return this.req('GET', `/rooms/${id}/utxos?address=${address}`); }
-  broadcast(id, hex) { return this.req('POST', `/rooms/${id}/tx`, { hex }); }
-  messages(id, from = 1) { return this.req('GET', `/rooms/${id}/messages?from=${from}`); }
-  socket(id, WS = globalThis.WebSocket) {
-    return new WS(this.base.replace(/^http/, 'ws') + `/ws?room=${id}`);
-  }
+  // Send {chain, tags} on the socket to (re)subscribe; the gateway pushes {chain, item} for matching messages.
+  socket(WS = globalThis.WebSocket) { return new WS(this.base.replace(/^http/, 'ws') + '/ws'); }
 }

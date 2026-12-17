@@ -1,15 +1,10 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
-import { cfg } from './config.js';
-import { load } from './store.js';
-import * as pool from './pool.js';
-import * as rooms from './rooms.js';
-import * as chain from './chain.js';
-import { assemble } from './codec.js';
+import { Indexer } from './indexer.js';
+import { createRooms } from './rooms.js';
 
-load();
-await pool.boot();
-
+const MAX_TAGS = 20000;
+const isTag = (t) => typeof t === 'string' && /^[0-9a-f]{16}$/.test(t);
 const json = (res, code, obj) => {
   res.writeHead(code, {
     'content-type': 'application/json', 'access-control-allow-origin': '*',
@@ -17,76 +12,82 @@ const json = (res, code, obj) => {
   });
   res.end(JSON.stringify(obj));
 };
-
 const readBody = (req) => new Promise((ok, no) => {
   let d = '';
-  req.on('data', (c) => { d += c; if (d.length > 1e6) { req.destroy(); no(new Error('Body too large')); } });
+  req.on('data', (c) => { d += c; if (d.length > 2e6) { req.destroy(); no(Object.assign(new Error('Body too large'), { status: 413 })); } });
   req.on('end', () => { try { ok(d ? JSON.parse(d) : {}); } catch { no(Object.assign(new Error('Bad JSON'), { status: 400 })); } });
 });
+const bad = (m) => Object.assign(new Error(m), { status: 400 });
 
-const room = (id) => {
-  const r = rooms.find(id);
-  if (!r) throw Object.assign(new Error('Room not found'), { status: 404 });
-  return r;
-};
+// adapters: chain adapters (see chains/). Returns { server, chains, stop }.
+export function createGateway({ adapters, store, dataDir, cooldownMs = 3600_000, autoIndex = true }) {
+  const chains = new Map(adapters.map((a) => [a.id, { adapter: a, indexer: new Indexer(a, dataDir) }]));
+  const rooms = createRooms({ store, chains, cooldownMs });
+  const tagsOf = (b) => {
+    if (!Array.isArray(b.tags) || b.tags.length > MAX_TAGS || !b.tags.every(isTag)) throw bad(`tags: up to ${MAX_TAGS} 16-hex-digit tags`);
+    return b.tags;
+  };
 
-const routes = [
-  ['GET', /^\/health$/, async () => ({ ok: true, free: pool.freeCount() })],
-  ['GET', /^\/directory$/, async () => rooms.directory()],
-  ['POST', /^\/rooms$/, async (m, b) => rooms.create(b)],
-  ['GET', /^\/rooms\/(\w+)$/, async (m) => rooms.info(m[1])],
-  ['POST', /^\/rooms\/(\w+)\/faucet$/, async (m, b) => rooms.faucet(m[1], b.address)],
-  ['POST', /^\/rooms\/(\w+)\/invites$/, async (m) => rooms.invite(m[1])],
-  ['POST', /^\/invites\/redeem$/, async (m, b) => rooms.redeem(b.token, b.address)],
-  ['GET', /^\/rooms\/(\w+)\/utxos$/, async (m, b, u) => chain.utxos(rooms.chainOf(room(m[1])), u.searchParams.get('address'))],
-  ['POST', /^\/rooms\/(\w+)\/tx$/, async (m, b) => ({ txid: await chain.broadcast(rooms.chainOf(room(m[1])), b.hex) })],
-  ['GET', /^\/rooms\/(\w+)\/messages$/, async (m, b, u) => {
-    const c = rooms.chainOf(room(m[1]));
-    const from = Math.max(1, +u.searchParams.get('from') || 1);
-    return assemble(await chain.scan(c, from, await chain.tip(c)));
-  }],
-];
+  const routes = [
+    ['GET', /^\/health$/, async () => ({ ok: true, chains: Object.fromEntries([...chains].map(([id, c]) => [id, { height: c.indexer.height, ready: c.adapter.ready() }])) })],
+    ['GET', /^\/chains$/, async () => [...chains.values()].map((c) => ({ ...c.adapter.describe(), height: c.indexer.height }))],
+    ['GET', /^\/chains\/([\w-]+)\/tip$/, async (m) => ({ height: rooms.chainOf(m[1]).indexer.height })],
+    ['GET', /^\/chains\/([\w-]+)\/accounts\/([\w-]+)$/, async (m) => {
+      const { adapter } = rooms.chainOf(m[1]);
+      if (!adapter.validAddress(m[2])) throw bad('Not a valid address');
+      return adapter.account(m[2]);
+    }],
+    ['POST', /^\/chains\/([\w-]+)\/tx$/, async (m, b) => {
+      const c = rooms.chainOf(m[1]);
+      if (typeof b.hex !== 'string' || !/^(0x)?[0-9a-fA-F]+$/.test(b.hex)) throw bad('hex required');
+      const { txid, items } = await c.adapter.broadcast(b.hex);
+      c.indexer.addPending(txid, items);
+      return { txid };
+    }],
+    ['POST', /^\/chains\/([\w-]+)\/messages$/, async (m, b) => rooms.chainOf(m[1]).indexer.query(tagsOf(b), +b.from || 0)],
+    ['POST', /^\/chains\/([\w-]+)\/faucet$/, async (m, b) => rooms.faucet(m[1], String(b.address || ''))],
+    ['GET', /^\/directory$/, async () => rooms.directory()],
+    ['POST', /^\/rooms$/, async (m, b) => rooms.create(b)],
+    ['GET', /^\/rooms\/(\w+)$/, async (m) => rooms.info(m[1])],
+    ['POST', /^\/invites$/, async (m, b) => rooms.invite(b.chain)],
+    ['POST', /^\/invites\/redeem$/, async (m, b) => rooms.redeem(b.token, String(b.address || ''))],
+  ];
 
-const server = http.createServer(async (req, res) => {
-  if (req.method === 'OPTIONS') return json(res, 204, {});
-  const url = new URL(req.url, 'http://x');
-  for (const [method, re, fn] of routes) {
-    const m = method === req.method && re.exec(url.pathname);
-    if (!m) continue;
-    try { return json(res, 200, await fn(m, req.method === 'POST' ? await readBody(req) : {}, url)); }
-    catch (e) { return json(res, e.status || 500, { error: e.message }); }
-  }
-  json(res, 404, { error: 'Not found' });
-});
-
-// Live stream: clients connect to /ws?room=<id> and receive new messages as blocks arrive.
-const wss = new WebSocketServer({ noServer: true });
-const watch = new Map(); // roomId -> { clients:Set, height, pending:Map }
-
-server.on('upgrade', (req, sock, head) => {
-  const id = new URL(req.url, 'http://x').searchParams.get('room');
-  if (!id || !rooms.find(id)) return sock.destroy();
-  wss.handleUpgrade(req, sock, head, (ws) => {
-    const w = watch.get(id) || { clients: new Set(), height: null, pending: new Map() };
-    watch.set(id, w);
-    w.clients.add(ws);
-    ws.on('close', () => w.clients.delete(ws));
+  const server = http.createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') return json(res, 204, {});
+    const url = new URL(req.url, 'http://x');
+    for (const [method, re, fn] of routes) {
+      const m = method === req.method && re.exec(url.pathname);
+      if (!m) continue;
+      try { return json(res, 200, await fn(m, req.method === 'POST' ? await readBody(req) : {}, url)); }
+      catch (e) {
+        if (!e.status) console.error(`[http] ${req.method} ${url.pathname}: ${e.message}`);
+        return json(res, e.status || 500, { error: e.message });
+      }
+    }
+    json(res, 404, { error: 'Not found' });
   });
-});
 
-setInterval(async () => {
-  for (const [id, w] of watch) {
-    if (!w.clients.size) continue;
-    try {
-      const c = rooms.chainOf(rooms.find(id));
-      const t = await chain.tip(c);
-      if (w.height === null) w.height = t; // new subscribers get only future blocks; use /messages for history
-      if (t <= w.height) continue;
-      const msgs = assemble(await chain.scan(c, w.height + 1, t), w.pending);
-      w.height = t;
-      for (const m of msgs) for (const ws of w.clients) ws.send(JSON.stringify(m));
-    } catch (e) { console.error('[watch]', id, e.message); }
+  // Live stream: a client sends {chain, tags} (any time, to replace its subscription) and receives {chain, item}
+  // for every matching message, pending ones included.
+  const wss = new WebSocketServer({ server, path: '/ws' });
+  const subs = new Map(); // ws -> {chain, tags:Set}
+  wss.on('connection', (ws) => {
+    ws.on('message', (data) => {
+      try {
+        const b = JSON.parse(data);
+        rooms.chainOf(b.chain);
+        subs.set(ws, { chain: b.chain, tags: new Set(tagsOf(b)) });
+      } catch (e) { ws.send(JSON.stringify({ error: e.message })); }
+    });
+    ws.on('close', () => subs.delete(ws));
+  });
+  for (const [id, c] of chains) {
+    c.indexer.listeners.add((item) => {
+      for (const [ws, s] of subs) if (s.chain === id && s.tags.has(item.tag) && ws.readyState === 1) ws.send(JSON.stringify({ chain: id, item }));
+    });
   }
-}, 2000);
 
-server.listen(cfg.port, () => console.log(`pchat gateway on :${cfg.port}`));
+  if (autoIndex) for (const c of chains.values()) c.indexer.run();
+  return { server, chains, stop: () => { for (const c of chains.values()) c.indexer.stop(); wss.close(); server.close(); } };
+}

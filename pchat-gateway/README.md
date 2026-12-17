@@ -1,57 +1,88 @@
-# pchat gateway
+# pchat gateway (v0.2, multi-chain)
 
-Node.js gateway for pchat. It manages a pool of pre-launched Komodo assetchains (one per chat room),
-relays transactions signed on users' devices, issues single-use invites, and streams room messages.
+Node.js gateway for pchat. Rooms no longer get a chain each: every room picks a **data chain** when it's
+created, and many rooms share it. The gateway follows each data chain, indexes every pchat message by its
+8-byte room tag, relays transactions that users signed on their own devices, and runs a faucet per chain.
+
+| Chain id | What it is | Backend |
+| --- | --- | --- |
+| `pchat` | Our assetchain, 1,000,000,000 coins premined to the faucet key, mined by the gateway's two nodes and by desktop nodes | two local `komodod` nodes |
+| `btc-testnet4` | Bitcoin testnet4 | an Esplora API (mempool.space by default) |
+| `eth-sepolia` | Ethereum Sepolia; messages are transactions to a fixed inbox address | any JSON-RPC URL (Alchemy for development) |
 
 ## Run
 
 ```
-npm install
-export FAUCET_PUBKEY=<hex pubkey>   # premine goes to this key
-export FAUCET_WIF=<its WIF key>     # imported into each chain's wallet to fund drips
+npm install            # needs ../pchat-client next to this folder
+node ../pchat-client/scripts/faucet-key.js    # prints FAUCET_KEY and the faucet's address on each chain
+export FAUCET_KEY=<hex key>
 export RPC_PASS=<strong password>
+export ETH_RPC_URL=https://eth-sepolia.g.alchemy.com/v2/<your key>
 npm start
 ```
 
-Needs Node 20+ and `komodod` on PATH (or set `KOMODOD_BIN`). `npm test` checks the codec offline.
-Other settings are in `src/config.js` (ports, pool size, drip amount, `KOMODOD_FLAGS`).
+Then fund the faucet's testnet addresses (printed by `faucet-key.js` and logged at startup) from a public
+testnet4 faucet and a Sepolia faucet. The asset chain's faucet funds itself from the premine once block 101 is
+reached (about 17 minutes at 10-second blocks). To run without a chain, leave it out of `CHAINS`, e.g.
+`CHAINS=pchat,btc-testnet4`.
 
-## How the chain nodes run
+`npm test` runs offline: the client library, this gateway, and mock Bitcoin and Ethereum backends end to end.
 
-Each room chain runs on two `komodod` nodes, both mining, peered only with each other. The launch flags
-(see `nodeArgs` in `src/pool.js`) keep them off Komodo mainnet:
+## Settings
 
-- `-ac_name` runs the standalone assetchain instead of the mainnet chain
-- `-connect=<peer>` allows connections only to the room's other node, `-dnsseed=0` disables seed lookups, `-upnp=0` disables port mapping
-- `-bind` and `-rpcbind` default to `127.0.0.1` (`BIND_HOST`), so nothing is exposed
-
-A chain is only marked free once both nodes are mining, connected to each other, and past the premine maturity
-height. A watchdog restarts any node that dies, and reads fail over to the second node. The current design runs
-both nodes on one host; for two machines, give the nodes real addresses in `nodeArgs` instead of loopback.
-To let desktop nodes join and mine a room's chain, set `BIND_HOST=0.0.0.0` and `PUBLIC_HOST=<address users can reach>`,
-and open the chain P2P ports (`P2P_PORT_BASE` upward, two per chain) in your firewall. Room responses then include the chain's
-genesis flags and these peer addresses. RPC always stays on loopback.
-`AC_BLOCKTIME` (default 10 seconds) sets block speed, so the 101-block wait is about 17 minutes per chain.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CHAINS` | `pchat,btc-testnet4,eth-sepolia` | Data chains to serve |
+| `FAUCET_KEY` | (required) | 32-byte hex key used on every chain (`FAUCET_WIF` from v0.1 also works) |
+| `FAUCET_COOLDOWN_MS` | 3600000 | One drip per address per chain per hour |
+| `AC_NAME` / `AC_SUPPLY` / `AC_REWARD` / `AC_BLOCKTIME` | `PCHAT` / 1000000000 / 100000000 / 10 | Asset chain identity: changing any of these makes a different chain |
+| `KOMODOD_BIN`, `RPC_USER`, `RPC_PASS` | `komodod`, `pchat`, `change-me` | Asset chain nodes |
+| `RPC_PORT_BASE` / `P2P_PORT_BASE` | 18000 / 19000 | Node a uses the base port, node b base+1 |
+| `BIND_HOST` / `PUBLIC_HOST` | 127.0.0.1 | Set `0.0.0.0` and your public address to let desktop nodes connect and mine |
+| `PCHAT_DRIP` | 10 | Coins per asset chain drip |
+| `ESPLORA_URL` | `https://mempool.space/testnet4/api` | Bitcoin backend |
+| `BTC_DRIP` / `BTC_MIN_FEE_RATE` | 20000 sats / 1 sat/vB | |
+| `ETH_RPC_URL` | (required for Sepolia) | Alchemy URL, or a local Helios RPC that checks the provider's answers |
+| `ETH_INBOX` | `0x7063686174000000000000000000000000000000` | Address messages are sent to |
+| `ETH_DRIP_WEI` | 2000000000000000 (0.002 ETH) | |
+| `*_MAX_PAYLOAD` | pchat 512, BTC 80, ETH 1024 | Bytes per transaction; longer messages are split |
+| `*_WINDOW` | pchat 360, BTC 6, ETH 300 blocks | Private-room tag rotation (about an hour each) |
+| `BTC_START_HEIGHT` / `ETH_START_BLOCK` | the tip at first start | Where indexing begins |
 
 ## API
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /directory` | Public rooms |
-| `POST /rooms` `{name,type,owner}` | Claim a pooled chain for a new room |
-| `POST /rooms/:id/faucet` `{address}` | Starter coins for a public room (rate limited) |
-| `POST /rooms/:id/invites` | New single-use invite token (private rooms) |
-| `POST /invites/redeem` `{token,address}` | Burn the token, send starter coins |
-| `GET /rooms/:id/utxos?address=` | Spendable outputs for device-side tx building |
-| `POST /rooms/:id/tx` `{hex}` | Broadcast a signed raw transaction |
-| `GET /rooms/:id/messages?from=` | History from a block height |
-| `WS /ws?room=:id` | New messages as blocks arrive |
+| `GET /chains` | Data chains: kind, limits, tag window, faucet, and for `pchat` the flags and peers a desktop node needs |
+| `GET /chains/:chain/tip` | Last indexed height |
+| `GET /chains/:chain/accounts/:address` | UTXOs and fee rate (asset chain, Bitcoin) or nonce, balance and fees (Ethereum) |
+| `POST /chains/:chain/tx` `{hex}` | Broadcast a signed transaction; its messages show up as pending at once |
+| `POST /chains/:chain/messages` `{tags, from}` | Messages with any of these tags, from a height; pending ones last |
+| `POST /chains/:chain/faucet` `{address}` | Starter coins (rate limited) |
+| `GET /directory`, `POST /rooms` `{name, chain}`, `GET /rooms/:id` | Public room directory |
+| `POST /invites` `{chain}`, `POST /invites/redeem` `{token, address}` | Single-use starter coins for invitees |
+| `WS /ws` | Send `{chain, tags}`; receive `{chain, item}` for each matching message |
+
+Private rooms are never registered with the gateway. It only sees rotating tags and sealed bytes.
+
+## Upgrading from v0.1
+
+- The pool of per-room chains is gone, and old rooms don't carry over. Stop the old pool nodes
+  (`pkill -f 'ac_name=pool_'`) and delete `data/chains/pool_*` when you no longer need them.
+- `FAUCET_PUBKEY` is no longer used; the public key comes from `FAUCET_KEY` (or `FAUCET_WIF`).
+- The Android and desktop apps still speak the v0.1 API, so they won't work with this gateway until they're updated.
 
 ## Before relying on it
 
-- **bjson:** `src/codec.js` uses JSON as a stand-in. Replace `encode`/`decode` with your bjson library.
-- **Verify against your daemon:** launch flags in `pool.js` (including `-ac_blocktime`, `-connect`, and `-dnsseed`), the `getblock` verbosity 2 output, `getaddressutxos`
-  (needs `-addressindex`), and the real `OP_RETURN` size limit (set `MAX_PAYLOAD`).
-- **Coin maturity:** the premine is spendable only after ~100 blocks, hence `READY_HEIGHT=101`.
-- **Not done yet:** invite creation has no member authentication (see the TODO in `rooms.js`), the gateway
-  returns the sender's public key rather than an address, and nothing here has been run against a live `komodod`.
+- **Not yet run against live chains.** Tests cover the client and gateway against mock Bitcoin and Ethereum
+  backends, and the asset chain's frame reader against komodod's JSON shape. Run `scripts/smoke.js` on each chain.
+- **Asset chain:** the Komodo transaction builder is byte-for-byte the v0.1 one that passed on a live chain, but
+  this is a new chain (`-ac_reward` added, 1B supply). Check the premine lands on the faucet key and that
+  `PCHAT_MAX_PAYLOAD=512` relays on your komodod build.
+- **Bitcoin:** 80 bytes per transaction is the conservative default. Nodes on Bitcoin Core 30 or later relay much
+  larger OP_RETURNs; raise `BTC_MAX_PAYLOAD` only after a larger test message confirms on testnet4.
+- **Ethereum:** sender public keys come from `eth_getRawTransactionByHash`. If your RPC lacks it, messages
+  still index, with the sender's address instead of their key.
+- **Not done yet:** invite creation has no member authentication, rotating sender keys aren't implemented
+  (senders' keys can link their messages), the index is a JSON-lines file (fine for development, not for scale),
+  and nothing stops the public from spamming the Ethereum inbox (frames are validated, everything else ignored).

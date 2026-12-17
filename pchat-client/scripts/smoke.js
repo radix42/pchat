@@ -1,26 +1,33 @@
-// End-to-end check against a running gateway: new identity, public room, send a message, read it back.
-// Usage: GATEWAY=http://127.0.0.1:8080 node scripts/smoke.js
+// End-to-end check against a running gateway: new identity, a public and a private room on one chain,
+// send a message to each, read them back.
+// Usage: GATEWAY=http://127.0.0.1:8080 CHAIN=pchat node scripts/smoke.js
+//        CHAIN can be pchat, btc-testnet4 or eth-sepolia. Bitcoin blocks take ~10 minutes, so be patient there.
 import { PchatClient, Key } from '../src/index.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const key = Key.generate();
-const pc = new PchatClient({ gateway: process.env.GATEWAY || 'http://127.0.0.1:8080', key });
+const chain = process.env.CHAIN || 'pchat';
+const pc = new PchatClient({ gateway: process.env.GATEWAY || 'http://127.0.0.1:8080', key: Key.generate() });
+const desc = await pc.chain(chain);
+const wait = Math.max(3, desc.blockTime) * 1000;
+const tries = Math.ceil((desc.blockTime * 4 * 1000) / wait) + 20;
 
-const room = await pc.createRoom('smoke-test', 'public');
-console.log('room', room.id, 'address', key.address);
+const pub = await pc.createRoom('smoke-public', { chain });
+const priv = await pc.createRoom('smoke-private', { type: 'private', chain });
+console.log(`chain ${chain}, address ${await pc.address(chain)}, rooms ${pub.id} / ${priv.id}`);
 
-console.log('waiting for the starter coins to confirm (needs one new block)...');
-for (let i = 0; i < 60 && (await pc.coins(room.id)).length === 0; i++) await sleep(3000);
-if ((await pc.coins(room.id)).length === 0) throw new Error('No coins arrived; check the gateway log and the pool chain');
+console.log('waiting for starter coins...');
+for (let i = 0; i < tries && !(await pc.balance(chain)); i++) await sleep(wait);
+if (!(await pc.balance(chain))) throw new Error('No coins arrived; check the gateway log and that its faucet is funded');
 
-const txid = await pc.send(room.id, 'hello from pchat');
-console.log('broadcast accepted, txid', txid);
+const ids = [await pc.send(pub.id, 'hello from pchat'), await pc.send(priv.id, 'secret hello from pchat')];
+console.log('broadcast accepted:', ids.join(', '));
 
-console.log('waiting for the message to be mined...');
-for (let i = 0; i < 60; i++) {
-  const msgs = await pc.history(room.id);
-  const m = msgs.find((x) => x.id === txid);
-  if (m) { console.log('PASS:', JSON.stringify({ from: m.from, text: m.text, height: m.height })); process.exit(0); }
-  await sleep(3000);
+for (const [room, id] of [[pub, ids[0]], [priv, ids[1]]]) {
+  let m = (await pc.history(room.id)).find((x) => x.id === id);
+  console.log(`${room.type}: seen ${m?.pending ? 'as pending' : 'NOT seen'} right after sending`);
+  console.log(`${room.type}: waiting for it to be mined...`);
+  for (let i = 0; i < tries && (!m || m.pending); i++) { await sleep(wait); m = (await pc.history(room.id)).find((x) => x.id === id); }
+  if (!m || m.pending) throw new Error(`${room.type} message was accepted but never confirmed`);
+  console.log(`PASS ${room.type}:`, JSON.stringify({ text: m.text, height: m.height }));
 }
-throw new Error('Message was accepted but never showed up in history');
+process.exit(0);
