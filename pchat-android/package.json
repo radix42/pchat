@@ -1,6 +1,6 @@
 {
   "name": "pchat-android",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "main": "index.js",
   "scripts": {
@@ -8,15 +8,18 @@
     "android": "expo run:android"
   },
   "dependencies": {
-    "@noble/ciphers": "1.0.0",
-    "@noble/curves": "1.6.0",
-    "@noble/hashes": "1.5.0",
-    "@scure/base": "1.1.9",
-    "@scure/bip39": "1.4.0",
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "@scure/base": "2.5.1",
+    "@scure/bip39": "2.5.0",
+    "@scure/btc-signer": "2.5.0",
     "expo": "*",
     "expo-build-properties": "~58.0.12",
     "expo-secure-store": "~58.0.3",
     "fast-text-encoding": "^1.0.6",
+    "micro-eth-signer": "0.20.1",
+    "micro-packed": "0.12.0",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-get-random-values": "^2.1.0",

@@ -1,20 +1,22 @@
-import { xchacha20poly1305 } from '@noble/ciphers/chacha';
-import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
+// XChaCha20-Poly1305 for private rooms. Sealed data = nonce(24) || ciphertext+tag(16).
+// The frame's version byte and room tag are authenticated (AAD), so a sealed message can't be moved to another tag.
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
+import { sealKey } from './tags.js';
+import { hex, VERSION, SEALED } from './frame.js';
 
-// Header fields are authenticated but not encrypted; the body is the ciphertext (hex).
-const aad = (e) => utf8ToBytes(JSON.stringify([e.v, e.type, e.flags, e.epoch]));
-export const newRoomKey = () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+const aad = (tag) => new Uint8Array([(VERSION << 4) | SEALED, ...hex.decode(tag)]);
 
-export function seal(keyHex, env, text) {
+export function seal(roomKey, epoch, tag, data) {
   const nonce = crypto.getRandomValues(new Uint8Array(24)); // React Native needs a getRandomValues polyfill
-  const body = xchacha20poly1305(hexToBytes(keyHex), nonce, aad(env)).encrypt(utf8ToBytes(text));
-  return { ...env, nonce: bytesToHex(nonce), body: bytesToHex(body) };
+  const ct = xchacha20poly1305(sealKey(roomKey, epoch), nonce, aad(tag)).encrypt(data);
+  return new Uint8Array([...nonce, ...ct]);
 }
 
-export function open(keyHex, env) {
+// Returns the plaintext, or null if the key is wrong or the data was altered.
+export function open(roomKey, epoch, tag, sealed) {
+  if (sealed.length < 40) return null;
   try {
-    const pt = xchacha20poly1305(hexToBytes(keyHex), hexToBytes(env.nonce), aad(env)).decrypt(hexToBytes(env.body));
-    return new TextDecoder().decode(pt);
+    return xchacha20poly1305(sealKey(roomKey, epoch), sealed.subarray(0, 24), aad(tag)).decrypt(sealed.subarray(24));
   } catch {
     return null;
   }

@@ -16,7 +16,7 @@ export class PchatClient {
   constructor({ gateway, key, store = new Map() }) {
     // gateway: a base URL string, or an object with the same methods as Gateway
     this.gw = typeof gateway === 'string' ? new Gateway(gateway) : gateway;
-    this.gatewayUrl = typeof gateway === 'string' ? gateway : gateway.base;
+    this.gatewayUrl = typeof gateway === 'string' ? gateway : null; // for an object, read gateway.base when needed
     this.key = key;
     this.store = store;
     this.descs = null;
@@ -61,12 +61,13 @@ export class PchatClient {
     if (!this.local.has(chainId)) this.local.set(chainId, { spent: new Map(), change: [], nonce: null, nonceAt: 0 });
     return this.local.get(chainId);
   }
-  // Asks the gateway's faucet for coins on a chain. Returns null if the faucet is off or cooling down.
+  // Asks the gateway's faucet for coins on a chain. Returns {txid, amount} on success, or {error, status}
+  // when the faucet is off, cooling down, empty or still starting, so callers can show the reason.
   async fund(chainId) {
     const desc = await this.chain(chainId);
-    if (!desc.faucet) return null;
+    if (!desc.faucet) return { error: 'This chain has no faucet', status: 404 };
     try { return await this.gw.faucet(chainId, this.key.addressOn(desc)); }
-    catch (e) { if (e.status === 429 || e.status === 503) return null; throw e; }
+    catch (e) { if (e.status === 429 || e.status === 503) return { error: e.message, status: e.status }; throw e; }
   }
 
   // ---- rooms ----
@@ -83,6 +84,11 @@ export class PchatClient {
     return r;
   }
   directory() { return this.gw.directory(); }
+  async leaveRoom(id) {
+    const all = (await this.store.get('rooms')) || {};
+    delete all[id];
+    await this.store.set('rooms', all);
+  }
 
   // Public rooms are listed in the gateway directory. Private rooms exist only on members' devices:
   // the gateway never learns their id, name or key.
@@ -95,15 +101,13 @@ export class PchatClient {
       r = { id: newRoomId(), name: String(name).slice(0, 60), type: 'private', chain, created: await this.tip(chain), keys: [{ epoch: 1, key: newRoomKey() }] };
     }
     await this.saveRoom(r);
-    await this.fund(desc.id);
-    return r;
+    return { ...r, funding: await this.fund(desc.id) };
   }
 
   async joinPublic(id) {
     const r = await this.gw.room(id);
     await this.saveRoom({ ...r, type: 'public' });
-    await this.fund(r.chain);
-    return r;
+    return { ...r, type: 'public', funding: await this.fund(r.chain) };
   }
 
   // Single-use invite. Everything about the room rides in the #fragment, which is never sent to a server;
@@ -113,7 +117,7 @@ export class PchatClient {
     if (r.type !== 'private') throw new Error('Invites are for private rooms; share public rooms from the directory');
     const { token } = await this.gw.invite(r.chain);
     const frag = b64url.encode(JSON.stringify({ i: r.id, n: r.name, c: r.chain, h: r.created, k: r.keys }));
-    return `pchat://join/${token}?g=${encodeURIComponent(this.gatewayUrl)}#${frag}`;
+    return `pchat://join/${token}?g=${encodeURIComponent(this.gatewayUrl || this.gw.base)}#${frag}`;
   }
 
   async redeemInvite(link) {

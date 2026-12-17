@@ -1,39 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LocalGateway } from '../src/localgateway.js';
+import { localChainAdapter, itemsFromTx } from '../src/localchain.js';
+import { makeFrames, encodeMessage, hex } from '../src/pchat/frame.js';
+import { publicTag } from '../src/pchat/tags.js';
 
-const room = { id: 'a1b2c3d4e5f6', name: 'General', type: 'public', gateway: 'http://gw:8080', chain: { name: 'pool_0001' } };
+const PUB = '02' + 'ab'.repeat(32);
+const frameHex = (room, text) => hex.encode(makeFrames({ tag: publicTag(room), sealed: false, data: encodeMessage({ content: text }), maxPayload: 512 })[0]);
+const msgTx = (txid, fh) => ({ txid, vin: [{ scriptSig: { asm: `3045022100aa[ALL] ${PUB}` } }], vout: [{ scriptPubKey: { type: 'nulldata', asm: 'OP_RETURN ' + fh } }] });
 
-function make(rpcs = {}, remote = {}) {
-  const calls = [];
-  const nodes = { call: async (name, method, params) => { calls.push([name, method]); if (!(method in rpcs)) throw new Error('no ' + method); return typeof rpcs[method] === 'function' ? rpcs[method](params) : rpcs[method]; } };
-  const lg = new LocalGateway({
-    getRoom: (id) => (id === room.id ? room : undefined), nodes,
-    scanner: () => ({ update: async () => true, messages: (from) => [{ txid: 't', height: from }] }),
-    remote: (base) => ({ faucet: async (id, a) => ({ base, id, a }), invite: async (id) => ({ base, id }), ...remote }),
-  });
-  return { lg, calls };
+function make({ ready = true, rpcs = {} } = {}) {
+  const calls = [], remote = [], pending = [];
+  const call = async (m, p) => { calls.push(m); if (!(m in rpcs)) throw new Error('no ' + m); return typeof rpcs[m] === 'function' ? rpcs[m](p) : rpcs[m]; };
+  const indexer = { height: 50, query: (tags, from) => [{ tags, from }], addPending: (txid, items) => pending.push([txid, items]) };
+  const home = new Proxy({ base: 'http://gw:8080' }, { get: (t, k) => (k in t ? t[k] : async (...a) => { remote.push([k, ...a]); return { remote: k }; }) });
+  const lg = new LocalGateway({ home: () => home, local: (chain) => (chain === 'pchat' ? { ready: () => ready, call, indexer } : null) });
+  return { lg, calls, remote, pending };
 }
 
-test('unspent outputs skip immature mined coins', async () => {
-  const { lg } = make({
+test('frames are read from local blocks with the sender key, other data is skipped', async () => {
+  const fh = frameHex('r1', 'hi');
+  const items = itemsFromTx({ ...msgTx('t1', fh), vout: [...msgTx('t1', fh).vout, { scriptPubKey: { type: 'nulldata', asm: 'OP_RETURN 6465636b6572' } }] }, 2);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].sender.pubkey, PUB);
+  assert.match(items[0].sender.address, /^R/);
+  const a = localChainAdapter('pchat', async (m, p) => (m === 'getblockhash' ? 'h' + p[0] : m === 'getblock' ? { previousblockhash: 'h0', time: 9, tx: [msgTx('t1', fh)] } : 7));
+  const b = await a.block(1);
+  assert.deepEqual([b.hash, b.prev, b.items.length], ['h1', 'h0', 1]);
+});
+
+test('once the node has caught up, chain reads and writes stay on this computer', async () => {
+  const { lg, calls, remote, pending } = make({ rpcs: {
     getaddressutxos: [{ txid: 'old', outputIndex: 0, satoshis: 5000, height: 50 }, { txid: 'minted', outputIndex: 0, satoshis: 7000, height: 195 }, { txid: 'recent', outputIndex: 1, satoshis: 9000, height: 199 }],
     getblockcount: 200,
     getrawtransaction: (p) => (p[0] === 'minted' ? { vin: [{ coinbase: '03' }] } : { vin: [{ txid: 'x' }] }),
-  });
-  assert.deepEqual((await lg.utxos(room.id, 'R1')).map((u) => u.txid), ['old', 'recent']);
+    sendrawtransaction: 'txid1',
+    decoderawtransaction: msgTx('ignored', frameHex('r1', 'yo')),
+  } });
+  assert.deepEqual((await lg.account('pchat', 'R1')).utxos, [{ txid: 'old', vout: 0, value: 5000 }, { txid: 'recent', vout: 1, value: 9000 }], 'immature mined coins are skipped');
+  assert.deepEqual(await lg.broadcast('pchat', 'deadbeef'), { txid: 'txid1' });
+  assert.equal(pending[0][0], 'txid1', 'a sent message is indexed as pending right away');
+  assert.deepEqual(await lg.tip('pchat'), { height: 50 });
+  assert.deepEqual(await lg.messages('pchat', ['aa'], 3), [{ tags: ['aa'], from: 3 }]);
+  assert.ok(calls.includes('sendrawtransaction'));
+  assert.deepEqual(remote, []);
 });
 
-test('chain reads and writes go to the local node, not a gateway', async () => {
-  const { lg, calls } = make({ sendrawtransaction: 'txid1' });
-  assert.equal(await lg.broadcast(room.id, 'deadbeef'), 'txid1');
-  assert.deepEqual(await lg.messages(room.id, 7), [{ txid: 't', height: 7 }]);
-  assert.deepEqual(calls, [['pool_0001', 'sendrawtransaction']]);
-});
-
-test('faucet and invites use the gateway the room came from', async () => {
-  const { lg } = make();
-  assert.deepEqual(await lg.faucet(room.id, 'R1'), { base: 'http://gw:8080', id: room.id, a: 'R1' });
-  assert.equal(lg.baseFor(room.id), 'http://gw:8080');
-  await assert.rejects(() => lg.invite('ffffffffffff'), /not joined/);
+test('until the node catches up, and for rooms and coins, the gateway answers', async () => {
+  const { lg, calls, remote } = make({ ready: false });
+  await lg.tip('pchat');
+  await lg.messages('pchat', ['aa'], 0);
+  await lg.faucet('pchat', 'R1');
+  await lg.directory();
+  assert.deepEqual(remote.map((r) => r[0]), ['tip', 'messages', 'faucet', 'directory']);
+  assert.deepEqual(calls, []);
+  assert.equal(lg.base, 'http://gw:8080');
 });

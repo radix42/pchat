@@ -130,6 +130,12 @@ export function createKomodo(c, { dataDir, faucet }) {
       return { txid, items: tx ? itemsFromTx({ ...tx, txid }, 0) : [] };
     },
     ready: () => height >= c.readyHeight,
-    async drip(address) { return { txid: await call('sendtoaddress', [address, c.drip]), amount: c.drip * COIN }; },
+    async drip(address) {
+      try { return { txid: await call('sendtoaddress', [address, c.drip]), amount: c.drip * COIN }; }
+      catch (e) {
+        if (/insufficient funds/i.test(e.message)) throw Object.assign(new Error('Faucet is empty: the faucet wallet has no spendable coins on the asset chain'), { status: 503 });
+        throw e;
+      }
+    },
   };
 }

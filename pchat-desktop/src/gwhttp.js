@@ -1,9 +1,9 @@
 import { normalizeGateway } from './validate.js';
 
-// HTTP client for one gateway. It refuses any base address the user has not configured, so the app's
-// only web traffic is to the gateways in Settings, always on port 8080.
+// HTTP client for one gateway (v0.2 API). It refuses any base address the user has not configured, so the
+// app's only web traffic is to the gateways in Settings, always on port 8080.
 export class GwHttp {
-  constructor(base, { allowed, fetchImpl = fetch, timeout = 10000 }) {
+  constructor(base, { allowed, fetchImpl = fetch, timeout = 15000 }) {
     this.base = normalizeGateway(base);
     this.allowed = allowed;
     this.fetch = fetchImpl;
@@ -24,13 +24,18 @@ export class GwHttp {
     }
     let j;
     try { j = await res.json(); } catch { throw new Error(`Gateway ${this.base} sent an unreadable response (${res.status}).`); }
-    if (!res.ok) throw new Error(j.error || `Gateway error ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(j.error || `Gateway error ${res.status}`), { status: res.status });
     return j;
   }
+  chains() { return this.req('GET', '/chains'); }
+  tip(chain) { return this.req('GET', `/chains/${encodeURIComponent(chain)}/tip`); }
+  account(chain, address) { return this.req('GET', `/chains/${encodeURIComponent(chain)}/accounts/${encodeURIComponent(address)}`); }
+  broadcast(chain, hex) { return this.req('POST', `/chains/${encodeURIComponent(chain)}/tx`, { hex }); }
+  messages(chain, tags, from = 0) { return this.req('POST', `/chains/${encodeURIComponent(chain)}/messages`, { tags, from }); }
+  faucet(chain, address) { return this.req('POST', `/chains/${encodeURIComponent(chain)}/faucet`, { address }); }
   directory() { return this.req('GET', '/directory'); }
   room(id) { return this.req('GET', `/rooms/${encodeURIComponent(id)}`); }
   createRoom(b) { return this.req('POST', '/rooms', b); }
-  faucet(id, address) { return this.req('POST', `/rooms/${encodeURIComponent(id)}/faucet`, { address }); }
-  invite(id) { return this.req('POST', `/rooms/${encodeURIComponent(id)}/invites`, {}); }
+  invite(chain) { return this.req('POST', '/invites', { chain }); }
   redeem(token, address) { return this.req('POST', '/invites/redeem', { token, address }); }
 }

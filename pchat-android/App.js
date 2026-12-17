@@ -3,7 +3,7 @@ import { ActivityIndicator, BackHandler, Linking, Text, View } from 'react-nativ
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { PchatClient, Key } from './src/pchat';
 import { GATEWAY_URL } from './src/config';
-import { keystore, loadKeyHex, saveKeyHex, loadRooms, saveRooms } from './src/storage';
+import { store, loadKeyHex, saveKeyHex } from './src/storage';
 import { useTheme } from './src/theme';
 import Setup from './src/Setup';
 import Home from './src/Home';
@@ -18,35 +18,32 @@ function Root() {
   const [cur, setCur] = useState(null);
   const [note, setNote] = useState('');
 
-  const start = useCallback((key) => {
-    setPc(new PchatClient({ gateway: GATEWAY_URL, key, keystore }));
+  const start = useCallback(async (key) => {
+    const client = new PchatClient({ gateway: GATEWAY_URL, key, store });
+    setRooms(await client.rooms());
+    setPc(client);
     setPhase('main');
   }, []);
 
   useEffect(() => {
     (async () => {
-      setRooms(await loadRooms());
       const h = await loadKeyHex();
-      if (h) start(Key.fromHex(h)); else setPhase('setup');
-    })();
+      if (h) await start(Key.fromHex(h)); else setPhase('setup');
+    })().catch((e) => { setNote(e.message); setPhase('setup'); });
   }, [start]);
 
-  const onKey = async (key) => { await saveKeyHex(key.toHex()); start(key); };
+  const onKey = async (key) => { await saveKeyHex(key.toHex()); await start(key); };
 
-  const addRoom = useCallback((r) => setRooms((prev) => {
-    if (prev.some((x) => x.id === r.id)) return prev;
-    const next = [...prev, { id: r.id, name: r.name, type: r.type }];
-    saveRooms(next);
-    return next;
-  }), []);
+  // Re-reads the room list from storage after the client library has added or removed a room.
+  const reload = useCallback(async () => { if (pc) setRooms(await pc.rooms()); }, [pc]);
 
   const joinLink = useCallback(async (url) => {
     const r = await pc.redeemInvite(url);
-    addRoom(r);
+    await reload();
     setCur(r);
-  }, [pc, addRoom]);
+  }, [pc, reload]);
 
-  // pchat://join/<token>?g=<gateway>#<key>.<epoch> opens the app and redeems the single-use invite
+  // pchat://join/<token>?g=<gateway>#<room details> opens the app and redeems the single-use invite
   useEffect(() => {
     if (!pc) return;
     const handle = (url) => { if (url && url.startsWith('pchat://join')) joinLink(url).catch((e) => setNote(e.message)); };
@@ -64,10 +61,10 @@ function Root() {
   if (phase === 'setup') return <Setup onKey={onKey} />;
   return (
     <View style={s.screen}>
-      {!!note && <Text style={[s.err, { paddingHorizontal: 16 }]}>{note}</Text>}
+      {!!note && <Text style={[s.err, { paddingHorizontal: 16 }]} onPress={() => setNote('')}>{note}</Text>}
       {cur
-        ? <Chat pc={pc} room={cur} back={() => setCur(null)} />
-        : <Home pc={pc} rooms={rooms} addRoom={addRoom} open={setCur} joinLink={joinLink} />}
+        ? <Chat pc={pc} room={cur} back={() => setCur(null)} left={async () => { setCur(null); await reload(); }} />
+        : <Home pc={pc} rooms={rooms} reload={reload} open={setCur} joinLink={joinLink} />}
     </View>
   );
 }

@@ -1,0 +1,143 @@
+// End to end: two desktop cores and the real v0.2 gateway (with its real asset chain adapter), all reading one
+// fake komodod. Core A has no local node yet, so it reads and sends through the gateway. Core B runs a
+// "local node" (the same fake chain) and uses its own index for reading and sending.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { address as kmdAddress } from '../src/pchat/chains/komodo.js';
+import { PchatCore } from '../src/core.js';
+import { fakeKomodo } from './fakekomodo.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const gwDir = path.resolve(here, '../../pchat-gateway');
+const haveGateway = fs.existsSync(path.join(gwDir, 'node_modules'));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pchat-e2e-'));
+
+function fakeNodes(chain, mode) {
+  return {
+    started: [],
+    reapStale: async () => 0,
+    setKomodod() {},
+    async start(room, opts) { this.started.push({ name: room.chain.name, flags: room.chain.flags, peers: room.chain.peers, ...opts }); },
+    status: () => (mode.local ? { state: 'ready', blocks: chain.blocks.length, longest: chain.blocks.length, connections: 2, mining: true } : { state: 'stopped' }),
+    call: (name, m, p) => chain.rpc(m, p),
+    poll: async () => {},
+    setMining: async () => {},
+    stopAll: async () => {},
+  };
+}
+
+async function setup() {
+  const { createKomodo } = await import(path.join(gwDir, 'src/chains/komodo.js'));
+  const { createGateway } = await import(path.join(gwDir, 'src/server.js'));
+  const { openStore } = await import(path.join(gwDir, 'src/store.js'));
+  const priv = secp256k1.utils.randomSecretKey();
+  const pub = secp256k1.getPublicKey(priv, true);
+  const faucet = { priv, pub, pubHex: bytesToHex(pub) };
+  const chain = await fakeKomodo({ faucetAddress: kmdAddress(pub) });
+  const dataDir = tmp();
+  const adapter = createKomodo({
+    id: 'pchat', komodod: 'komodod', acName: 'PCHATTEST', acSupply: 1000000000, acReward: 100000000, acBlocktime: 10,
+    rpcUser: 'u', rpcPass: 'p', rpcBase: chain.port, p2pBase: 19000, bindHost: '127.0.0.1', publicHost: '198.51.100.7',
+    readyHeight: 101, extraFlags: [], maxPayload: 512, window: 360, drip: 10, pollMs: 50, startHeight: 1,
+  }, { dataDir, faucet });
+  const gw = createGateway({ adapters: [adapter], store: openStore(dataDir), dataDir, cooldownMs: 0, autoIndex: false });
+  await new Promise((ok) => gw.server.listen(0, '127.0.0.1', ok));
+  const port = gw.server.address().port;
+  const index = () => gw.chains.get('pchat').indexer.poll();
+  await index();
+  // The desktop app only talks to gateways on port 8080; route that to the test gateway's real port.
+  const fetchImpl = (url, o) => fetch(String(url).replace('127.0.0.1:8080', `127.0.0.1:${port}`), o);
+  const core = async (local) => {
+    const mode = { local };
+    const nodes = fakeNodes(chain, mode);
+    const c = new PchatCore({ userData: tmp(), fetchImpl, pollMs: 1e9, nodes });
+    await c.init();
+    await c.identityCreate();
+    await c.saveSettings({ gateways: ['127.0.0.1'], komodod: '', threads: 1 });
+    return { c, nodes, mode };
+  };
+  const mine = async (n = 1) => { chain.mine(n); await index(); };
+  const cores = [];
+  const core2 = async (local) => { const x = await core(local); cores.push(x.c); return x; };
+  return { chain, gw, index, mine, core: core2, close: async () => { for (const c of cores) await c.shutdown(); gw.stop(); chain.close(); } };
+}
+
+test('desktop cores chat through the gateway and through a local node', { skip: !haveGateway && 'pchat-gateway is not installed next to pchat-desktop' }, async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  const A = await s.core(false);
+  const B = await s.core(true);
+
+  // The chain details come from GET /chains, minus -ac_name (nodeArgs adds it), with the published peers.
+  const st = await A.c.state();
+  assert.equal(st.chain.name, 'PCHATTEST');
+  assert.deepEqual(A.nodes.started[0].flags, ['-ac_supply=1000000000', '-ac_reward=100000000', '-ac_blocktime=10']);
+  assert.deepEqual(A.nodes.started[0].peers, ['198.51.100.7:19000', '198.51.100.7:19001']);
+  assert.equal(A.nodes.started[0].pubkey, A.c.key.pubHex, 'the node mines to the user key');
+
+  // Public room created by A (gateway path); starter coins arrive in the next block.
+  const room = await A.c.createRoom({ name: 'General', type: 'public' });
+  assert.match(room.note, /on their way/);
+  await s.mine();
+  await A.c.send(room.id, 'hello from A');
+  let h = await A.c.history(room.id);
+  assert.deepEqual(h.map((m) => [m.text, m.pending]), [['hello from A', true]]);
+  await s.mine();
+  h = await A.c.history(room.id);
+  assert.equal(h[0].pending, false);
+
+  // B finds it in the directory, joins, and reads it from its own node's index.
+  const dir = await B.c.directory();
+  assert.deepEqual(dir.rooms.map((r) => [r.name, r.joined]), [['General', false]]);
+  await B.c.joinPublic({ id: room.id });
+  await s.mine();
+  await B.c.tick();
+  assert.equal((await B.c.state()).chain.local, true, 'B is reading through its own node');
+  assert.ok(B.c.coins.spendable > 0, 'balance comes from the local node');
+  h = await B.c.history(room.id);
+  assert.deepEqual(h.map((m) => m.text), ['hello from A']);
+
+  // B sends through its own node; it shows at once in B's view and reaches A after the next block.
+  await B.c.send(room.id, 'hi A, from my node');
+  assert.equal((await B.c.history(room.id)).at(-1).pending, true);
+  await s.mine();
+  await B.c.tick();
+  assert.deepEqual((await A.c.history(room.id)).map((m) => m.text), ['hello from A', 'hi A, from my node']);
+  assert.equal((await B.c.history(room.id)).at(-1).pending, false);
+
+  // Private room: invite, sealed messages both ways.
+  const secret = await A.c.createRoom({ name: 'Team', type: 'private' });
+  assert.equal((await B.c.directory()).rooms.length, 1, 'private rooms are not listed');
+  const { link } = await A.c.invite(secret.id);
+  await B.c.joinInvite(link);
+  await assert.rejects(B.c.joinInvite(link), /already used/);
+  await B.c.send(secret.id, 'secret from B');
+  await s.mine();
+  await B.c.tick();
+  await A.c.send(secret.id, 'secret from A');
+  await s.mine();
+  await B.c.tick();
+  for (const who of [A, B]) {
+    assert.deepEqual((await who.c.history(secret.id)).map((m) => m.text), ['secret from B', 'secret from A']);
+  }
+  const indexed = JSON.stringify([...s.gw.chains.get('pchat').indexer.byTag.values()]);
+  assert.ok(!indexed.includes(Buffer.from('secret').toString('hex')), 'the gateway holds no readable private text');
+
+  // Leaving removes the room (and, for private rooms, its key) from this computer.
+  await B.c.leaveRoom(secret.id);
+  assert.deepEqual((await B.c.state()).rooms.map((r) => r.name), ['General']);
+});
+
+test('the desktop explains a faucet refusal instead of hiding it', { skip: !haveGateway && 'pchat-gateway is not installed' }, async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  const A = await s.core(false);
+  for (const u of s.chain.utxos.values()) u.address = 'Rnobody'; // empty the faucet wallet
+  await assert.rejects(A.c.faucet(), /faucet said/i);
+});

@@ -6,7 +6,7 @@ import { PchatCore } from './src/core.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 let win = null, core = null, quitting = false;
 
-if (!app.requestSingleInstanceLock()) app.quit(); // two copies would fight over the same chain data
+if (!app.requestSingleInstanceLock()) app.quit(); // two copies would fight over the chain node's data folder
 
 const send = (evt, data) => { if (win && !win.isDestroyed()) win.webContents.send('pchat-event:' + evt, data); };
 
@@ -51,14 +51,14 @@ app.whenReady().then(async () => {
   handle('joinPublic', (a) => core.joinPublic(a));
   handle('createRoom', (a) => core.createRoom(a));
   handle('joinInvite', (l, t) => core.joinInvite(l, t));
-  handle('leaveRoom', (id, del) => core.leaveRoom(id, del));
-  handle('setMining', (id, on) => core.setMining(id, on));
+  handle('leaveRoom', (id) => core.leaveRoom(id));
+  handle('setMining', (on) => core.setMining(on));
   handle('history', (id) => core.history(id));
   handle('send', (id, t) => core.send(id, t));
   handle('edit', (id, ref, t) => core.edit(id, ref, t));
   handle('hide', (id, ref) => core.hide(id, ref));
   handle('invite', (id) => core.invite(id));
-  handle('faucet', (id) => core.faucet(id));
+  handle('faucet', () => core.faucet());
 
   await createWindow();
 });

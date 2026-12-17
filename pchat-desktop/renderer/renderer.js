@@ -34,14 +34,17 @@ function coinText(r) {
 }
 const short = (a) => (a ? a.slice(0, 8) : '?');
 
+// Status of this computer's node for the pchat chain (one node serves every room).
 function statusText(r) {
+  if (!r) return '';
   const peers = r.connections === undefined ? '' : ` · ${r.connections} peer${r.connections === 1 ? '' : 's'}`;
+  const via = r.state === 'ready' && !r.local ? ' · catching up, reading through the gateway' : '';
   switch (r.state) {
     case 'needs-setup': return r.error || 'Setup needed';
     case 'starting': return 'Starting node…';
     case 'connecting': return 'Waiting for peers…';
     case 'syncing': return `Syncing ${r.blocks}/${r.longest}${peers}`;
-    case 'ready': return `${r.mining ? 'Mining' : 'Not mining'} · block ${r.blocks}${peers}${coinText(r)}`;
+    case 'ready': return `${r.mining ? 'Mining' : 'Not mining'} · block ${r.blocks}${peers}${coinText(r)}${via}`;
     case 'unreachable': return 'Node not responding';
     case 'error': return r.error || 'Node failed to start';
     default: return 'Stopped';
@@ -58,6 +61,11 @@ function renderSide() {
   const st = S.st;
   side.append(h('div', { class: 'brand' }, h('b', {}, 'pchat'), st.address ? h('div', { class: 'addr' }, st.address) : null));
   if (!st.hasKey) return;
+  const c = st.chain;
+  const mining = h('input', { type: 'checkbox', checked: c.mining !== false, onchange: async (ev) => { try { await call('setMining', ev.target.checked); } catch (e) { toast(e.message); } } });
+  side.append(h('div', { class: 'chainbox' },
+    h('div', { class: 'row' }, h('b', {}, c.name || 'pchat chain'), h('label', { class: 'row mine-toggle' }, mining, 'Mine')),
+    h('div', { class: 'st ' + stateClass(c), id: 'chain-status' }, statusText(c))));
   const nav = h('div', { class: 'nav' },
     h('button', { onclick: () => show('browse') }, 'Browse public rooms'),
     h('button', { onclick: () => show('join') }, 'Join with invite link'),
@@ -67,15 +75,16 @@ function renderSide() {
   if (!st.rooms.length) list.append(h('p', { class: 'mut', style: 'padding:8px' }, 'No rooms yet. Browse public rooms or paste an invite link.'));
   for (const r of st.rooms) {
     list.append(h('button', { class: 'room' + (S.view === 'chat' && S.roomId === r.id ? ' sel' : ''), onclick: () => show('chat', r.id) },
-      h('div', {}, r.name, h('span', { class: 'tag' }, r.type)),
-      h('div', { class: 'st ' + stateClass(r) }, statusText(r))));
+      h('div', {}, r.name, h('span', { class: 'tag' }, r.type))));
   }
   side.append(nav, list);
 }
 
+let chatTimer = null;
 function show(view, arg) {
   S.view = view;
-  if (view === 'chat') { S.roomId = arg; S.msgs = []; }
+  clearInterval(chatTimer);
+  if (view === 'chat') { S.roomId = arg; S.msgs = []; chatTimer = setInterval(loadMsgs, 10000); } // catches messages read through the gateway
   render();
 }
 
@@ -95,7 +104,7 @@ function viewSetup() {
   const err = h('p', { class: 'err' });
   box.append(
     h('h1', {}, 'Welcome to pchat'),
-    h('p', { class: 'mut' }, 'Your identity is a key that stays on this computer, protected by Windows. Rooms you join run their own chain on your machine, and your computer helps keep it going by mining blocks.'),
+    h('p', { class: 'mut' }, 'Your identity is a key that stays on this computer, protected by Windows. Your computer runs a node for the pchat chain, which carries every room, and helps keep it going by mining blocks.'),
     h('button', { class: 'go', onclick: async (ev) => {
       ev.target.disabled = true;
       try {
@@ -116,7 +125,7 @@ function viewSetup() {
 function viewWelcome() {
   const st = S.st, c = st.setup;
   const box = h('div', { class: 'pad' }, h('h1', {}, 'Your rooms'),
-    h('p', { class: 'mut' }, 'Every room has its own chain. Your computer runs a node for each room you join and mines blocks for it while the app is open.'));
+    h('p', { class: 'mut' }, 'All rooms share the pchat chain. Your computer runs one node for it and mines blocks while the app is open, which earns the coins each message costs. New nodes read through your gateway until they have caught up with the chain.'));
   const problems = [];
   if (!c.komodod) problems.push('Tell pchat where komodod.exe is (Settings).');
   for (const p of c.params) if (!p.found) problems.push(`Missing ${p.file} in ${c.paramsDir}`);
@@ -129,20 +138,20 @@ function viewWelcome() {
 function viewBrowse() {
   const box = h('div', { class: 'pad' }, h('h1', {}, 'Public rooms'));
   const list = h('div', {}, h('p', { class: 'mut' }, 'Loading…'));
-  box.append(h('p', { class: 'mut' }, 'Rooms listed by your gateways. Joining starts a node for the room and requests starter coins.'), list);
+  box.append(h('p', { class: 'mut' }, 'Rooms listed by your gateway. Joining asks the faucet for starter coins.'), list);
   (async () => {
     try {
       const d = await call('directory');
       list.replaceChildren();
-      for (const p of d.problems) list.append(h('p', { class: 'err' }, p));
-      if (!d.rooms.length && !d.problems.length) list.append(h('p', { class: 'mut' }, S.st.settings.gateways.length ? 'No public rooms yet.' : 'Add a gateway in Settings first.'));
+      if (!d.rooms.length) list.append(h('p', { class: 'mut' }, 'No public rooms yet.'));
       for (const r of d.rooms) {
-        const btn = h('button', { class: 'go', disabled: r.joined, onclick: async () => {
+        const btn = h('button', { class: 'go', onclick: async () => {
+          if (r.joined) return show('chat', r.id);
           btn.disabled = true;
-          try { const res = await call('joinPublic', { id: r.id, gateway: r.gateway }); toast(res.note); await refresh(); show('chat', r.id); }
+          try { const res = await call('joinPublic', { id: r.id }); toast(res.note); await refresh(); show('chat', r.id); }
           catch (e) { toast(e.message); btn.disabled = false; }
-        } }, r.joined ? 'Joined' : 'Join');
-        list.append(h('div', { class: 'card row' }, h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'mut' }, r.gateway)), btn));
+        } }, r.joined ? 'Open' : 'Join');
+        list.append(h('div', { class: 'card row' }, h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'mut' }, d.gateway)), btn));
       }
     } catch (e) { list.replaceChildren(h('p', { class: 'err' }, e.message)); }
   })();
@@ -169,14 +178,13 @@ function viewNew() {
   const name = h('input', { type: 'text', placeholder: 'Room name', maxlength: '60' });
   const type = h('select', {}, h('option', { value: 'public' }, 'Public: anyone can find and read it'), h('option', { value: 'private' }, 'Private: invite only, messages encrypted'));
   const gws = S.st.settings.gateways;
-  const gw = h('select', {}, gws.map((g) => h('option', { value: g }, g)));
   const err = h('p', { class: 'err' });
   return h('div', { class: 'pad' }, h('h1', {}, 'New room'),
-    h('p', { class: 'mut' }, 'A gateway assigns the room a fresh chain, and your computer starts running it.'),
-    h('h2', {}, 'Name'), name, h('h2', {}, 'Type'), type, h('h2', {}, 'Gateway'), gw, err,
+    h('p', { class: 'mut' }, 'The room lives on the pchat chain. Public rooms are listed by your gateway; private rooms exist only on members\' devices and are joined with invite links.'),
+    h('h2', {}, 'Name'), name, h('h2', {}, 'Type'), type, err,
     h('p', {}, h('button', { class: 'go', disabled: !gws.length, onclick: async (ev) => {
       ev.target.disabled = true; err.textContent = '';
-      try { const r = await call('createRoom', { name: name.value, type: type.value, gateway: gw.value }); await refresh(); show('chat', r.id); }
+      try { const r = await call('createRoom', { name: name.value, type: type.value }); toast(r.note); await refresh(); show('chat', r.id); }
       catch (e) { err.textContent = e.message; ev.target.disabled = false; }
     } }, 'Create room'), gws.length ? '' : h('span', { class: 'warn' }, ' Add a gateway in Settings first.')));
 }
@@ -191,7 +199,7 @@ function viewSettings() {
   const msg = h('p', { class: 'mut' });
   return h('div', { class: 'pad' }, h('h1', {}, 'Settings'),
     h('h2', {}, `Gateways (port ${S.st.gatewayPort})`),
-    h('p', { class: 'mut' }, `Used only to list public rooms, create rooms, and request starter coins. pchat contacts them on port ${S.st.gatewayPort} and nothing else on the web.`), gws,
+    h('p', { class: 'mut' }, `The first gateway is your home: it lists public rooms, issues invites and starter coins, describes the pchat chain your node runs, and serves messages until your node catches up. pchat contacts gateways on port ${S.st.gatewayPort} and nothing else on the web.`), gws,
     h('h2', {}, 'komodod.exe'),
     h('div', { class: 'row' }, h('div', { class: 'grow' }, kom), h('button', { onclick: async () => {
       const p = await call('pickKomodod');
@@ -206,8 +214,8 @@ function viewSettings() {
     h('h2', {}, 'Zcash parameters'),
     h('p', { class: 'mut' }, `komodod needs these files in ${c.paramsDir}`),
     h('ul', {}, c.params.map((p) => h('li', { class: p.found ? 'ok' : 'warn' }, `${p.file}: ${p.found ? 'found' : 'missing'}`))),
-    h('h2', {}, 'Mining threads per room'),
-    h('p', { class: 'mut' }, 'More threads find blocks faster and use more CPU and memory for every room you have joined.'), thr,
+    h('h2', {}, 'Mining threads'),
+    h('p', { class: 'mut' }, 'More threads find blocks faster and use more CPU.'), thr,
     h('h2', {}, 'Recovery phrase'),
     h('p', {}, h('button', { onclick: async () => { const r = await call('showMnemonic'); if (confirm('Anyone who sees these words can act as you. Show them now?')) alert(r.mnemonic); } }, 'Show recovery phrase'),
       S.st.encrypted ? '' : h('span', { class: 'warn' }, ' Windows credential protection is unavailable, so your key is stored unencrypted.')),
@@ -225,17 +233,16 @@ function viewChat() {
   const id = S.roomId;
   const r = S.st.rooms.find((x) => x.id === id);
   if (!r) return h('div', { class: 'pad' }, h('p', { class: 'mut' }, 'Room not found.'));
-  const status = h('div', { class: 'mut', id: 'chat-status' }, statusText(r));
-  const mining = h('input', { type: 'checkbox', checked: r.mining, onchange: async (ev) => { try { await call('setMining', id, ev.target.checked); } catch (e) { toast(e.message); } } });
+  const status = h('div', { class: 'mut', id: 'chat-status' }, statusText(S.st.chain));
   const actions = h('div', { class: 'row' },
-    h('label', { class: 'row' }, mining, 'Mine blocks'),
     r.type === 'private'
       ? h('button', { onclick: async () => { try { const { link } = await call('invite', id); showLink(link); } catch (e) { toast(e.message); } } }, 'Invite someone')
-      : h('button', { onclick: async () => { try { await call('faucet', id); toast('Starter coins requested.'); } catch (e) { toast(e.message); } } }, 'Get coins'),
+      : null,
+    h('button', { onclick: async () => { try { await call('faucet'); toast('Starter coins requested.'); } catch (e) { toast(e.message); } } }, 'Get coins'),
     h('button', { class: 'danger', onclick: async () => {
-      if (!confirm(`Leave "${r.name}"? Your node for this room will stop.`)) return;
-      const del = confirm('Also delete this room\'s chain data from this computer?');
-      await call('leaveRoom', id, del); await refresh(); show('welcome');
+      const warn = r.type === 'private' ? ' This removes the room key from this computer, so you would need a new invite to come back.' : '';
+      if (!confirm(`Leave "${r.name}"?${warn}`)) return;
+      await call('leaveRoom', id); await refresh(); show('welcome');
     } }, 'Leave'));
   const linkBox = h('div', { id: 'linkbox' });
   const list = h('div', { class: 'msgs', id: 'msgs' });
@@ -245,7 +252,7 @@ function viewChat() {
   const doSend = async () => {
     const t = input.value.trim(); if (!t) return;
     sendBtn.disabled = true;
-    try { if (editing) await call('edit', id, editing, t); else await call('send', id, t); input.value = ''; editing = null; sendBtn.textContent = 'Send'; toast('Sent. It appears once a block includes it.'); }
+    try { if (editing) await call('edit', id, editing, t); else await call('send', id, t); input.value = ''; editing = null; sendBtn.textContent = 'Send'; loadMsgs(); }
     catch (e) { toast(e.message); }
     sendBtn.disabled = false; input.focus();
   };
@@ -276,41 +283,42 @@ async function loadMsgs() {
     renderMsgs();
   } catch (e) {
     const list = document.getElementById('msgs');
-    if (list && !S.msgs.length) list.replaceChildren(h('p', { class: 'mut' }, 'Messages appear once this room\'s node has started and synced.'));
+    if (list && !S.msgs.length) list.replaceChildren(h('p', { class: 'mut' }, `Can't load messages yet: ${e.message}`));
   }
 }
 
 function renderMsgs() {
   const list = document.getElementById('msgs');
   if (!list) return;
-  const me = S.st.address;
+  const me = S.st.pubkey; // senders are identified by public key
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.replaceChildren();
   if (!S.msgs.length) list.append(h('p', { class: 'mut' }, 'No messages yet.'));
   for (const m of S.msgs) {
     const mine = m.from === me;
-    const body = m.hidden ? 'Hidden by sender (still on the chain)' : m.text === null ? 'Cannot decrypt this message' : m.text;
-    const meta = h('div', { class: 'meta' }, new Date((m.time || 0) * 1000).toLocaleTimeString(), m.edited ? ' · edited' : '');
-    if (mine && !m.hidden) {
+    const body = m.hidden ? 'Hidden by sender (still on the chain)' : m.text;
+    const when = m.pending ? 'Sending…' : new Date((m.time || m.ts || 0) * 1000).toLocaleTimeString();
+    const meta = h('div', { class: 'meta' }, when, m.edited ? ' · edited' : '');
+    if (mine && !m.hidden && !m.pending) {
       meta.append(h('button', { onclick: () => S.startEdit(m) }, 'Edit'),
         h('button', { onclick: async () => { try { await call('hide', S.roomId, m.id); } catch (e) { toast(e.message); } } }, 'Hide'));
     }
-    list.append(h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.hidden || m.text === null ? ' gone' : '') },
+    list.append(h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.hidden ? ' gone' : '') + (m.pending ? ' pending' : '') },
       mine ? null : h('div', { class: 'who' }, short(m.from)), h('div', { class: 'body' }, body), meta));
   }
   if (atBottom) list.scrollTop = list.scrollHeight;
 }
 
 // ---- events -------------------------------------------------------------------------------------
-window.pchat.on('status', (rooms) => {
+window.pchat.on('status', ({ chain, rooms }) => {
   if (!S.st) return;
+  S.st.chain = chain;
   S.st.rooms = rooms;
   renderSide();
   const el = document.getElementById('chat-status');
-  const r = rooms.find((x) => x.id === S.roomId);
-  if (el && r) el.textContent = statusText(r);
+  if (el) el.textContent = statusText(chain);
 });
-window.pchat.on('messages', ({ roomId }) => { if (S.view === 'chat' && S.roomId === roomId) loadMsgs(); });
+window.pchat.on('messages', () => { if (S.view === 'chat') loadMsgs(); });
 window.pchat.on('toast', (m) => toast(m));
 
 (async () => {

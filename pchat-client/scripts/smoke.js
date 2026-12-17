@@ -14,6 +14,8 @@ const tries = Math.ceil((desc.blockTime * 4 * 1000) / wait) + 20;
 const pub = await pc.createRoom('smoke-public', { chain });
 const priv = await pc.createRoom('smoke-private', { type: 'private', chain });
 console.log(`chain ${chain}, address ${await pc.address(chain)}, rooms ${pub.id} / ${priv.id}`);
+if (pub.funding?.error) throw new Error(`The faucet refused: ${pub.funding.error}`);
+console.log('faucet sent coins, txid', pub.funding?.txid);
 
 console.log('waiting for starter coins...');
 for (let i = 0; i < tries && !(await pc.balance(chain)); i++) await sleep(wait);

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { NodeManager } from '../src/nodes.js';
 
-const room = { id: 'a1b2c3d4e5f6', chain: { name: 'pool_0001', flags: ['-ac_supply=1000'], peers: ['127.0.0.1:19002'] } };
+const room = { chain: { name: 'pool_0001', flags: ['-ac_supply=1000'], peers: ['127.0.0.1:19002'] } };
 const opts = { pubkey: '02' + 'ab'.repeat(32), mine: true, threads: 1 };
 
 function setup() {

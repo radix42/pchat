@@ -61,7 +61,7 @@ export function createGateway({ adapters, store, dataDir, cooldownMs = 3600_000,
       if (!m) continue;
       try { return json(res, 200, await fn(m, req.method === 'POST' ? await readBody(req) : {}, url)); }
       catch (e) {
-        if (!e.status) console.error(`[http] ${req.method} ${url.pathname}: ${e.message}`);
+        if (!e.status || e.status >= 500) console.error(`[http] ${req.method} ${url.pathname}: ${e.message}`);
         return json(res, e.status || 500, { error: e.message });
       }
     }

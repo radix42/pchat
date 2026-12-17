@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeGateway, validateChain, validateRoom, parseInvite } from '../src/validate.js';
+import { normalizeGateway, validateChainDesc, validateRoom, parseInvite } from '../src/validate.js';
 
 test('gateway addresses are forced onto port 8080', () => {
   assert.equal(normalizeGateway('203.0.113.10'), 'http://203.0.113.10:8080');
@@ -10,31 +10,36 @@ test('gateway addresses are forced onto port 8080', () => {
   assert.throws(() => normalizeGateway(''), /Enter/);
 });
 
-const good = { name: 'pool_0001', flags: ['-ac_supply=1000000', '-ac_blocktime=10'], peers: ['203.0.113.10:19002', 'gw.example:19003'] };
+const good = {
+  id: 'pchat', kind: 'komodo', name: 'PCHAT', ready: true,
+  node: { flags: ['-ac_name=PCHAT', '-ac_supply=1000000000', '-ac_reward=100000000', '-ac_blocktime=10'], peers: ['203.0.113.10:19000', 'gw.example:19001'] },
+};
+const withFlags = (flags) => ({ ...good, node: { ...good.node, flags } });
 
-test('chain details from a gateway are checked before use', () => {
-  assert.deepEqual(validateChain(good), good);
-  assert.throws(() => validateChain({ ...good, name: '../evil' }), /chain name/);
-  assert.throws(() => validateChain({ ...good, flags: [...good.flags, '-datadir=C:\\x'] }), /Refused/);
-  assert.throws(() => validateChain({ ...good, flags: [...good.flags, '-ac_name=other'] }), /Refused/);
-  assert.throws(() => validateChain({ ...good, flags: ['-ac_blocktime=10'] }), /ac_supply/);
-  assert.throws(() => validateChain({ ...good, peers: ['evil.example:99999'] }), /peer/);
-  assert.throws(() => validateChain({ ...good, peers: ['x; calc:1'] }), /peer/);
-  assert.throws(() => validateChain({ ...good, peers: [] }), /peers/);
+test('chain details from GET /chains are checked before they reach a command line', () => {
+  assert.deepEqual(validateChainDesc(good), { id: 'pchat', name: 'PCHAT', flags: ['-ac_supply=1000000000', '-ac_reward=100000000', '-ac_blocktime=10'], peers: good.node.peers, ready: true });
+  assert.throws(() => validateChainDesc({ ...good, name: '../evil' }), /chain name/);
+  assert.throws(() => validateChainDesc({ ...good, kind: 'bitcoin' }), /not a Komodo/);
+  assert.throws(() => validateChainDesc(withFlags([...good.node.flags, '-datadir=C:\\x'])), /Refused/);
+  assert.throws(() => validateChainDesc(withFlags(['-ac_name=OTHER', '-ac_supply=1'])), /different chain/);
+  assert.throws(() => validateChainDesc(withFlags(['-ac_blocktime=10'])), /ac_supply/);
+  assert.throws(() => validateChainDesc({ ...good, node: { ...good.node, peers: ['evil.example:99999'] } }), /peer/);
+  assert.throws(() => validateChainDesc({ ...good, node: { ...good.node, peers: ['x; calc:1'] } }), /peer/);
+  assert.throws(() => validateChainDesc({ ...good, node: { ...good.node, peers: [] } }), /peers/);
 });
 
-test('room views need a real id and type', () => {
-  const r = validateRoom({ id: 'a1b2c3d4e5f6', name: 'General', type: 'public', created: 5, chain: good });
-  assert.equal(r.name, 'General');
-  assert.throws(() => validateRoom({ id: '../x', name: 'x', type: 'public', chain: good }), /room id/);
-  assert.throws(() => validateRoom({ id: 'a1b2c3d4e5f6', name: 'x', type: 'weird', chain: good }), /type/);
+test('public rooms need a real id and chain', () => {
+  const r = validateRoom({ id: 'a1b2c3d4e5f60718', name: 'General', chain: 'pchat', created: 5 });
+  assert.deepEqual(r, { id: 'a1b2c3d4e5f60718', name: 'General', chain: 'pchat', created: 5 });
+  assert.throws(() => validateRoom({ id: '../x', name: 'x', chain: 'pchat' }), /room id/);
+  assert.throws(() => validateRoom({ id: 'a1b2c3d4e5f60718', name: 'x', chain: 'Bad Chain!' }), /chain id/);
 });
 
-test('invite links are parsed strictly', () => {
-  const token = 'a'.repeat(32), key = 'b'.repeat(64);
-  const p = parseInvite(`pchat://join/${token}?g=${encodeURIComponent('http://gw.example:8080')}#${key}.2`);
-  assert.deepEqual(p, { token, key, epoch: 2, gateway: 'http://gw.example:8080' });
+test('invite links are parsed strictly, and v0.1 links are explained', () => {
+  const token = 'a'.repeat(32), frag = 'eyJpIjoiYTFiMmMzZDRlNWY2MDcxOCJ9';
+  assert.deepEqual(parseInvite(`pchat://join/${token}?g=${encodeURIComponent('http://gw.example:8080')}#${frag}`), { token, gateway: 'http://gw.example:8080' });
   assert.throws(() => parseInvite('https://gw.example/x'), /not a pchat/);
-  assert.throws(() => parseInvite(`pchat://join/short?g=gw.example#${key}.1`), /token/);
-  assert.throws(() => parseInvite(`pchat://join/${token}?g=gw.example:9#${key}.1`), /port 8080/);
+  assert.throws(() => parseInvite(`pchat://join/short?g=gw.example#${frag}`), /token/);
+  assert.throws(() => parseInvite(`pchat://join/${token}?g=gw.example:9#${frag}`), /port 8080/);
+  assert.throws(() => parseInvite(`pchat://join/${token}?g=gw.example#${'b'.repeat(64)}.1`), /before v0.2/);
 });

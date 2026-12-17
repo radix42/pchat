@@ -50,3 +50,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #toast.on{opacity:1}
 .words{font:15px/1.8 Consolas,monospace;word-spacing:6px}
 .link{font:12px Consolas,monospace;word-break:break-all}
+.chainbox{padding:10px 16px;border-bottom:1px solid var(--line)}
+.chainbox .st{font-size:12px;color:var(--mut)}
+.chainbox .st.ok{color:var(--ok)}.chainbox .st.warn{color:var(--warn)}.chainbox .st.err{color:var(--err)}
+.mine-toggle{margin-left:auto;font-size:12px}
+.msg.pending{opacity:.7}

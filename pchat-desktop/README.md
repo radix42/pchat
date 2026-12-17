@@ -1,84 +1,75 @@
-# pchat for Windows
+# pchat for Windows (v0.2)
 
-Desktop app that runs a Komodo node on your computer for every room you join, and mines blocks for that room's
-chain. Your key, signing, and message history all stay on this machine.
+Desktop app that runs one Komodo node on your computer for the **pchat asset chain**, which carries every room,
+and mines blocks for it. Your key, signing, and private room keys stay on this machine.
 
 ## What it talks to
 
 | Traffic | Where | Notes |
 | --- | --- | --- |
-| Web requests | Your configured gateways, **port 8080 only** | Public room lists, room creation, faucet coins, invite redemption |
-| Chain peer connections | The peers each room's gateway publishes | Made by `komodod` itself, outbound only, one set per room |
+| Web requests | Your home gateway (the first in Settings), **port 8080 only** | Chain details, public room list, room creation, faucet coins, invites; messages until your node catches up |
+| Chain peer connections | The peers the gateway publishes for the pchat chain | Made by `komodod` itself, outbound only |
 | Everything else | Nothing | No DNS seeds, no Komodo mainnet, no port mapping, no listening socket |
 
 The app window cannot make web requests at all. Everything goes through the main process, which refuses any
 address that is not in your gateway list and any port other than 8080.
 
-**Chain peers are separate from port 8080.** Mining and syncing need `komodod` to connect to other nodes of the
-room's chain. Those connections use the P2P ports the gateway listed, so the gateway operator must open them
-(see "Gateway setup"). If your firewall blocks them, a room shows "Waiting for peers".
+**Reading and sending.** Once your node has caught up with the chain, messages are read from its own index and
+sent through it. Until then (a new install has to download the chain first), the app reads and sends through
+your home gateway, and the sidebar says so.
 
 ## What you need
 
 1. Windows 10 or 11 and Node.js 20+ (to run or build the app).
-2. `komodod.exe` for Windows, with its DLLs in the same folder (from a Komodo release). Choose it in Settings.
+2. `komodod.exe` for Windows, with its DLLs in the same folder. Choose it in Settings.
 3. The Zcash parameter files in `%APPDATA%\ZcashParams`: `sapling-spend.params`, `sapling-output.params`, and
-   `sprout-groth16.params`. Komodo's `fetch-params` script downloads them. Settings shows which are missing.
-4. The address of at least one pchat gateway.
+   `sprout-groth16.params`. Settings shows which are missing.
+4. The address of a pchat v0.2 gateway that serves the `pchat` chain.
 
 ## Run or build
 
 ```
 npm install
 npm start          # run the app
-npm test           # unit tests (no Electron needed)
+npm test           # unit and end-to-end tests (no Electron needed)
 npm run dist       # builds a Windows installer into dist/
 ```
 
 ## Using it
 
-- **First run:** create an identity and write down the 24-word recovery phrase, or restore from one. The key is
-  stored with Windows credential protection.
-- **Settings:** add gateways (one per line), pick `komodod.exe`, and set mining threads per room.
-- **Browse public rooms:** lists rooms from your gateways. Joining starts a node for the room and asks the
-  faucet for starter coins.
-- **New room:** a gateway assigns a fresh chain. Private rooms get a room key made on this computer.
-- **Join with invite link:** paste a `pchat://join/...` link. Each link works once.
-- **In a room:** the sidebar shows each node's state (starting, waiting for peers, syncing, mining with block
-  height and peer count). "Mine blocks" turns mining on or off for that room. Messages appear once a block
-  includes them.
-- Closing the app stops every node cleanly. After a crash, leftover nodes are stopped on the next start.
-
-## Gateway setup
-
-The gateway must publish each room's chain details and accept connections from desktop nodes. In
-`pchat-gateway`, set `BIND_HOST=0.0.0.0` and `PUBLIC_HOST=<address users can reach>`, and open the chain P2P
-ports (`P2P_PORT_BASE` upward, two per chain) in the firewall. Run the updated gateway from this archive: room
-responses now include a `chain` object (genesis flags and peer addresses) that the desktop app needs.
+- **First run:** create an identity and write down the 24-word recovery phrase, or restore from one.
+- **Settings:** add your gateway, pick `komodod.exe`, set mining threads. The node starts as soon as all three
+  are in place.
+- **Sidebar:** shows the pchat chain node's state (starting, waiting for peers, syncing, mining with block height,
+  peers and your coin balance) and a **Mine** switch.
+- **Browse public rooms / New room / Join with invite link:** rooms are created on the pchat chain. Private rooms
+  are never registered with the gateway; their key travels only in the invite link's `#` part.
+- **In a room:** sent messages show as "Sending…" until a block includes them. Edit or hide your own messages.
+  **Get coins** asks the faucet and shows its answer if it refuses.
+- Closing the app stops the node cleanly. After a crash, a leftover node is stopped on the next start.
 
 ## How it fits together
 
 - `src/core.js` holds the app logic. `main.js` is the Electron shell, `preload.cjs` is the only bridge to the page.
-- `src/nodes.js` starts one `komodod` per room (random local RPC port and password, loopback only) and tracks its state.
-- `src/localgateway.js` gives the shared client library (`src/pchat`) the same interface the Android app uses,
-  but serves chain reads and transaction broadcasts from the local node.
-- `src/scan.js` reads each room's blocks from the local node, re-checks the last few blocks so forks between
-  miners settle, and joins long messages that were split into chunks.
-- `src/validate.js` checks everything a gateway sends (chain names, flags, peers, room ids, invite links) before it
-  reaches a command line, a file path, or the screen. Only `-ac_*` chain flags are accepted.
+- `src/nodes.js` starts `komodod` (random local RPC port and password, loopback only) and tracks its state.
+- `src/indexer.js` (the gateway's tag indexer) and `src/localchain.js` index pchat messages from the local node
+  by room tag, with reorg handling. The index is kept under the app's data folder, so restarts resume.
+- `src/localgateway.js` gives the shared client library (`src/pchat`, a copy of `pchat-client/src`) the gateway
+  interface it expects, serving chain data from the local node once it has caught up.
+- `src/validate.js` checks everything a gateway sends (chain flags, peers, room ids, invite links) before it
+  reaches a command line, a file path, or the screen.
+
+## Upgrading from v0.1
+
+v0.1 ran one node per room and used a different message format, so v0.1 rooms don't carry over. Leave old rooms
+or ignore them: v0.2 keeps its rooms in a new place in the vault. You can delete the old per-room folders
+(`pool_*`) under `%APPDATA%\pchat\chains` to reclaim space. v0.1 invite links no longer work.
 
 ## Before relying on it
 
-- **Not run on Windows.** This was written without network access or a Windows machine. The tests cover the
-  parts that need neither Electron nor a node: validation, command lines, block scanning and chunk joining,
-  node state tracking, the vault, and gateway access rules. `core.js`, `main.js`, and the screens have only
-  had a syntax check, so expect small fixes on the first run.
-- **Launch flags are unverified on Windows and for joining a chain.** The flags follow the gateway's, which
-  mined successfully, plus `-connect` to the gateway's published peers. A desktop node joining an existing chain
-  has not been tested.
-- **Mining returns little.** Chains pay no block reward, so mining mostly keeps the room's chain moving
-  (and earns transaction fees). It also uses CPU and memory for every room you have joined.
-- **Package versions:** Electron and electron-builder are pinned to versions I know; run
-  `npm install electron@latest electron-builder@latest -D` if you want newer ones.
-- **Message history** is re-read from the local chain on each start, which is fine for small rooms.
-- **Gateway invites are still unauthenticated** (see the gateway README).
+- **Not run in Electron or on Windows.** The tests run the app logic (`core.js`) end to end against the real
+  v0.2 gateway and a stand-in for komodod, both through the gateway and through a "local node". The Electron
+  shell and screens have only had a syntax check.
+- **A desktop node joining the live chain hasn't been tested.** It uses `-connect` to the peers the gateway
+  publishes, so the gateway needs `BIND_HOST=0.0.0.0`, `PUBLIC_HOST` set, and ports 19000-19001 open.
+- **Disk:** the node stores the whole pchat chain, all rooms' messages included.

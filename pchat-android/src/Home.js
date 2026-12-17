@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { View, Text, TextInput, Pressable, FlatList, Switch } from 'react-native';
+import { CHAIN } from './config';
 import { useTheme } from './theme';
 
-export default function Home({ pc, rooms, addRoom, open, joinLink }) {
+export default function Home({ pc, rooms, reload, open, joinLink }) {
   const { s, c } = useTheme();
   const [tab, setTab] = useState('mine');
   const [dir, setDir] = useState([]);
@@ -11,23 +12,36 @@ export default function Home({ pc, rooms, addRoom, open, joinLink }) {
   const [link, setLink] = useState('');
   const [phrase, setPhrase] = useState(false);
   const [err, setErr] = useState('');
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   const run = async (fn) => {
-    setErr(''); setBusy(true);
+    setErr(''); setNote(''); setBusy(true);
     try { await fn(); } catch (e) { setErr(e.message); }
     setBusy(false);
   };
+
+  // The faucet's answer when a room is created or joined. A refusal doesn't stop the room from working.
+  const funded = (r) => { if (r.funding?.error && r.funding.status !== 429) setNote(`Room ready, but the faucet said: ${r.funding.error}`); };
 
   useEffect(() => { if (tab === 'public') run(async () => setDir(await pc.directory())); }, [tab]);
 
   const create = () => run(async () => {
     if (!name.trim()) throw new Error('Name the room first.');
-    const r = await pc.createRoom(name.trim(), priv ? 'private' : 'public');
-    setName(''); addRoom(r); open(r);
+    const r = await pc.createRoom(name.trim(), { type: priv ? 'private' : 'public', chain: CHAIN });
+    funded(r);
+    setName('');
+    await reload();
+    open(r);
   });
 
-  const joinPublic = (r) => run(async () => { await pc.joinPublic(r.id); addRoom(r); open(r); });
+  const joinPublic = (r) => run(async () => {
+    if (rooms.some((x) => x.id === r.id)) return open(rooms.find((x) => x.id === r.id));
+    const j = await pc.joinPublic(r.id);
+    funded(j);
+    await reload();
+    open(j);
+  });
 
   const redeem = () => run(async () => { await joinLink(link.trim()); setLink(''); });
 
@@ -46,20 +60,21 @@ export default function Home({ pc, rooms, addRoom, open, joinLink }) {
         ))}
       </View>
       {!!err && <Text style={s.err}>{err}</Text>}
+      {!!note && <Text style={s.mut}>{note}</Text>}
       <FlatList
-        data={tab === 'mine' ? rooms : dir}
+        data={tab === 'mine' ? rooms : dir.filter((r) => r.chain === CHAIN)}
         keyExtractor={(r) => r.id}
         ListEmptyComponent={<Text style={s.mut}>{tab === 'mine' ? 'No rooms yet. Create one below or paste an invite link.' : 'No public rooms yet.'}</Text>}
         renderItem={({ item }) => (
           <Pressable style={s.card} onPress={() => (tab === 'mine' ? open(item) : joinPublic(item))}>
             <Text style={s.text}>{item.name}</Text>
-            <Text style={s.mut}>{item.type}</Text>
+            <Text style={s.mut}>{tab === 'mine' ? item.type : rooms.some((x) => x.id === item.id) ? 'joined' : 'public'}</Text>
           </Pressable>
         )}
       />
       <View style={{ gap: 8 }}>
         <View style={s.row}>
-          <TextInput style={[s.input, { flex: 1 }]} value={name} onChangeText={setName} placeholder="New room name" placeholderTextColor={c.mut} />
+          <TextInput style={[s.input, { flex: 1 }]} value={name} onChangeText={setName} placeholder="New room name" placeholderTextColor={c.mut} maxLength={60} />
           <Text style={s.mut}>Private</Text>
           <Switch value={priv} onValueChange={setPriv} />
         </View>
