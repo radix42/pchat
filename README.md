@@ -29,3 +29,15 @@ are Jane's.
 
 Mercer Heavy Industries is registered with the IRS and has an EIN available upon request for legitimate
 business needs.
+
+## Contact
+
+Jane Diane Mercer, Mercer Heavy Industries
+
+- Email: [jane@stuff.gay](mailto:jane@stuff.gay)
+- Telegram, WhatsApp or SMS: +1-520-261-9968
+- Mail: 1300 K Street, 2nd Floor, Modesto, CA
+- Facebook: https://facebook.com/MercerHeavy
+
+When you get in touch, please introduce yourself and say where you found this contact info
+(for example, "Hi, I'm Jack, I saw the pchat README").
