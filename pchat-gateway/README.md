@@ -70,7 +70,8 @@ Private rooms are never registered with the gateway. It only sees rotating tags 
 - The pool of per-room chains is gone, and old rooms don't carry over. Stop the old pool nodes
   (`pkill -f 'ac_name=pool_'`) and delete `data/chains/pool_*` when you no longer need them.
 - `FAUCET_PUBKEY` is no longer used; the public key comes from `FAUCET_KEY` (or `FAUCET_WIF`).
-- The Android and desktop apps still speak the v0.1 API, so they won't work with this gateway until they're updated.
+- Use the v0.2 Android and desktop apps in this repository. v0.1 builds of the apps speak the old API and
+  message format, so they won't work with this gateway.
 
 ## Before relying on it
 
