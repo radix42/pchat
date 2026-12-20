@@ -59,3 +59,15 @@ The default is an in-memory Map.
 - **Random numbers:** React Native needs a `crypto.getRandomValues` polyfill.
 - **Key rotation:** rooms hold a list of epoch keys and readers try all of them, but there's no flow yet to
   issue a new key when someone is removed.
+
+## Contact
+
+Jane Diane Mercer, Mercer Heavy Industries
+
+- Email: [jane@stuff.gay](mailto:jane@stuff.gay)
+- Telegram, WhatsApp or SMS: +1-520-261-9968
+- Mail: 1300 K Street, 2nd Floor, Modesto, CA
+- Facebook: https://facebook.com/MercerHeavy
+
+When you get in touch, please introduce yourself and say where you found this contact info
+(for example, "Hi, I'm Jack, I saw the pchat README").
