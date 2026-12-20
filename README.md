@@ -1,6 +1,6 @@
 # pchat
 
-Chat app where every room is its own Komodo assetchain.
+A chat app that utilizes Komodo blockchain technology.
 
 | Folder | What it is |
 | --- | --- |
