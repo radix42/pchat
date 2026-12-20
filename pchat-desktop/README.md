@@ -73,3 +73,15 @@ or ignore them: v0.2 keeps its rooms in a new place in the vault. You can delete
 - **A desktop node joining the live chain hasn't been tested.** It uses `-connect` to the peers the gateway
   publishes, so the gateway needs `BIND_HOST=0.0.0.0`, `PUBLIC_HOST` set, and ports 19000-19001 open.
 - **Disk:** the node stores the whole pchat chain, all rooms' messages included.
+
+## Contact
+
+Jane Diane Mercer, Mercer Heavy Industries
+
+- Email: [jane@stuff.gay](mailto:jane@stuff.gay)
+- Telegram, WhatsApp or SMS: +1-520-261-9968
+- Mail: 1300 K Street, 2nd Floor, Modesto, CA
+- Facebook: https://facebook.com/MercerHeavy
+
+When you get in touch, please introduce yourself and say where you found this contact info
+(for example, "Hi, I'm Jack, I saw the pchat README").
