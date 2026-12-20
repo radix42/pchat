@@ -1,0 +1,31 @@
+# pchat
+
+Chat app where every room is its own Komodo assetchain.
+
+| Folder | What it is |
+| --- | --- |
+| `pchat-gateway/` | Node.js gateway: chain pool (two mining nodes per room), rooms, invites, relay, WebSocket |
+| `pchat-client/` | Shared JavaScript client library: keys, transaction signing, encryption, API client |
+| `pchat-android/` | React Native (Expo) Android app. `src/pchat` is a copy of `pchat-client/src` |
+| `pchat-desktop/` | Electron app for Windows: runs a local node per room and mines for it. `src/pchat` is a copy of `pchat-client/src` |
+| `docs/` | Browser prototype (`pchat-prototype.html`) and the session export |
+
+Each folder has its own README with setup steps. Gateway code lives in `pchat-gateway/src/`; run it from
+`pchat-gateway/` with `npm start`. The desktop app needs the updated gateway in this archive.
+
+## Mercer Heavy Industries
+
+pchat is the first project of **Mercer Heavy Industries**, done in collaboration with Peter Dhaliwal.
+
+Mercer Heavy Industries is a General Partnership formed in Modesto, California on April 2, 2025 by
+Jane Diane Mercer to market, develop and exploit her work, inventions and ideas. It is owned 51% by her,
+12% by each of her four brothers (Scott, Jeff and Steven Mercer and Joseph Dixon) and 1% by her spiritual
+advisor Tori. Liability is held 100% by Jane, with profits apportioned by ownership; management decisions
+are Jane's.
+
+- About: https://janedianemercer.blog/mercer-heavy-industries/
+- Facebook: https://facebook.com/MercerHeavy
+- Accounts payable: https://venmo.com/u/mercerheavy
+
+Mercer Heavy Industries is registered with the IRS and has an EIN available upon request for legitimate
+business needs.
