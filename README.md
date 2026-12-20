@@ -11,7 +11,7 @@ A chat app that utilizes Komodo blockchain technology.
 | `docs/` | Browser prototype (`pchat-prototype.html`) and the session export |
 
 Each folder has its own README with setup steps. Gateway code lives in `pchat-gateway/src/`; run it from
-`pchat-gateway/` with `npm start`. The desktop app needs the updated gateway in this archive.
+`pchat-gateway/` with `npm start`. The Android and desktop apps both need the v0.2 gateway in this repository.
 
 ## Mercer Heavy Industries
 
