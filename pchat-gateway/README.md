@@ -87,3 +87,15 @@ Private rooms are never registered with the gateway. It only sees rotating tags 
 - **Not done yet:** invite creation has no member authentication, rotating sender keys aren't implemented
   (senders' keys can link their messages), the index is a JSON-lines file (fine for development, not for scale),
   and nothing stops the public from spamming the Ethereum inbox (frames are validated, everything else ignored).
+
+## Contact
+
+Jane Diane Mercer, Mercer Heavy Industries
+
+- Email: [jane@stuff.gay](mailto:jane@stuff.gay)
+- Telegram, WhatsApp or SMS: +1-520-261-9968
+- Mail: 1300 K Street, 2nd Floor, Modesto, CA
+- Facebook: https://facebook.com/MercerHeavy
+
+When you get in touch, please introduce yourself and say where you found this contact info
+(for example, "Hi, I'm Jack, I saw the pchat README").
