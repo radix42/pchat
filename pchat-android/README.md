@@ -38,3 +38,15 @@ folder here again, including `src/chains/`.
 - **Secure storage:** the identity key and room keys sit in the Android Keystore-backed secure store. Add a
   biometric or PIN gate before shipping.
 - **Gateway invites:** the gateway does not yet authenticate invite requests (see its README).
+
+## Contact
+
+Jane Diane Mercer, Mercer Heavy Industries
+
+- Email: [jane@stuff.gay](mailto:jane@stuff.gay)
+- Telegram, WhatsApp or SMS: +1-520-261-9968
+- Mail: 1300 K Street, 2nd Floor, Modesto, CA
+- Facebook: https://facebook.com/MercerHeavy
+
+When you get in touch, please introduce yourself and say where you found this contact info
+(for example, "Hi, I'm Jack, I saw the pchat README").
