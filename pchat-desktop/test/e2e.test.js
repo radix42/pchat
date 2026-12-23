@@ -141,3 +141,38 @@ test('the desktop explains a faucet refusal instead of hiding it', { skip: !have
   for (const u of s.chain.utxos.values()) u.address = 'Rnobody'; // empty the faucet wallet
   await assert.rejects(A.c.faucet(), /faucet said/i);
 });
+
+// Coins this computer mined are paid to a bare public key, and getaddressutxos lists the oldest coins first.
+for (const local of [true, false]) {
+  test(`sending works once mined coins mature (${local ? 'own node' : 'through the gateway'})`, { skip: !haveGateway && 'pchat-gateway is not installed' }, async (t) => {
+    const s = await setup();
+    t.after(s.close);
+    const A = await s.core(local);
+    const sync = async () => { await s.index(); if (local) for (let i = 0; i < 3; i++) await A.c.tick(); };
+    s.chain.reward(A.c.key.pubHex);
+    s.chain.reward(A.c.key.pubHex);
+    await s.mine(1);
+    await sync();
+    const room = await A.c.createRoom({ name: 'General', type: 'public' });
+    await s.mine();
+    await sync();
+    await A.c.send(room.id, 'before the mined coins mature');
+    await s.mine(120);
+    await sync();
+    await A.c.send(room.id, 'after the mined coins mature');
+    await s.mine();
+    await sync();
+
+    // With only mined coins left, one is moved to a normal output first, and the sender is still identified.
+    for (const [k, u] of s.chain.utxos) if (u.address === A.c.address && u.script.length === 50) s.chain.utxos.delete(k);
+    A.c.client.local.clear();
+    await A.c.send(room.id, 'mined coins only');
+    await A.c.send(room.id, 'and again');
+    await A.c.send(room.id, 'long '.repeat(300));
+    await s.mine();
+    await sync();
+    const h = await A.c.history(room.id);
+    assert.deepEqual(h.map((m) => m.text.slice(0, 30)), ['before the mined coins mature', 'after the mined coins mature', 'mined coins only', 'and again', 'long '.repeat(6)]);
+    assert.ok(h.every((m) => m.from === A.c.key.pubHex), 'every message carries the sender key');
+  });
+}
