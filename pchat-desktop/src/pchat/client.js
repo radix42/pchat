@@ -149,6 +149,14 @@ export class PchatClient {
     const frames = makeFrames({ tag, sealed, data: msg, maxPayload: desc.maxPayload });
     let acct = await this.account(r.chain), first = null;
     const loc = this.localOf(r.chain);
+    const spend = (t) => { // use the new change next, and never offer the spent coins again
+      const used = new Set(t.spent.map((s) => `${s.txid}:${s.vout}`));
+      for (const k of used) loc.spent.set(k, Date.now());
+      acct = { ...acct, utxos: acct.utxos.filter((u) => !used.has(`${u.txid}:${u.vout}`)) };
+      if (t.change) { acct.utxos.push(t.change); loc.change.push({ ...t.change, at: Date.now() }); }
+    };
+    const pre = kind.prepareTx?.({ priv: this.key.priv, desc, account: acct, count: frames.length });
+    if (pre) { await this.gw.broadcast(r.chain, pre.hex); spend(pre); }
     for (const payload of frames) {
       const t = kind.buildTx({ priv: this.key.priv, desc, account: acct, payload });
       await this.gw.broadcast(r.chain, t.hex);
@@ -158,10 +166,7 @@ export class PchatClient {
         loc.nonce = t.nonce; loc.nonceAt = Date.now();
         continue;
       }
-      const used = new Set(t.spent.map((s) => `${s.txid}:${s.vout}`));
-      for (const k of used) loc.spent.set(k, Date.now());
-      acct = { ...acct, utxos: acct.utxos.filter((u) => !used.has(`${u.txid}:${u.vout}`)) };
-      if (t.change) { acct.utxos.push(t.change); loc.change.push({ ...t.change, at: Date.now() }); }
+      spend(t);
     }
     return first;
   }

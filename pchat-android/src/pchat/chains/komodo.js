@@ -26,6 +26,11 @@ export const wif = (priv, desc) => b58c.encode(concatBytes(Uint8Array.of(netOf(d
 
 export const p2pkhScript = (h160) => concatBytes(Uint8Array.of(0x76, 0xa9, 0x14), h160, Uint8Array.of(0x88, 0xac));
 
+// A komodod started with -pubkey pays mining rewards to <pubkey> CHECKSIG, not to an address script.
+// getaddressutxos lists both kinds under the same address, so they are told apart by the output script.
+const p2pkScript = (pub) => concatBytes(push(pub), Uint8Array.of(0xac));
+export const isP2pk = (scriptHex) => /^210[23][0-9a-f]{64}ac$/i.test(scriptHex || '');
+
 export function opReturnScript(payload) {
   const n = payload.length;
   const len = n < 0x4c ? Uint8Array.of(n) : n <= 0xff ? Uint8Array.of(0x4c, n) : Uint8Array.of(0x4d, n & 255, n >> 8);
@@ -56,7 +61,42 @@ function sighash(tx, idx, scriptCode, value, net) {
   return blake2b(pre, { dkLen: 32, personalization: concatBytes(utf8ToBytes('ZcashSigHash'), u32(net.branchId)) });
 }
 
-// account: { utxos: [{txid, vout, value}] } from the gateway. One OP_RETURN output plus change.
+function signed(tx, priv, pub, net) {
+  tx.inputs.forEach((inp, i) => {
+    const code = inp.p2pk ? p2pkScript(pub) : p2pkhScript(hash160(pub));
+    const sig = secp256k1.sign(sighash(tx, i, code, inp.value, net), priv, { prehash: false, lowS: true, format: 'der' });
+    const s = push(concatBytes(sig, Uint8Array.of(1)));
+    inp.scriptSig = inp.p2pk ? s : concatBytes(s, push(pub));
+  });
+  const raw = serialize(tx, net);
+  return { hex: bytesToHex(raw), txid: bytesToHex(rev(sha256(sha256(raw)))), spent: tx.inputs.map(({ txid, vout }) => ({ txid, vout })) };
+}
+
+// Readers learn who sent a message from the public key in its first input, and spending a mined coin doesn't
+// reveal one there. So messages spend normal outputs only. When those can't cover `count` messages, this moves
+// mined coins to a normal output, which the messages can then spend right away. Returns null if not needed.
+export function prepareTx({ priv, desc, account, count = 1 }) {
+  const net = netOf(desc);
+  const fee = desc?.fee ?? 10000;
+  const need = fee * count;
+  const normal = account.utxos.filter((u) => !u.p2pk).reduce((s, u) => s + u.value, 0);
+  if (normal >= need) return null;
+  const pub = secp256k1.getPublicKey(priv, true);
+  const inputs = [];
+  let sum = 0;
+  for (const u of account.utxos) {
+    if (!u.p2pk) continue;
+    inputs.push({ txid: u.txid, vout: u.vout, value: u.value, p2pk: true });
+    sum += u.value;
+    if (sum >= need + fee) break;
+  }
+  if (sum < need + fee) return null; // buildTx reports the shortage
+  const value = sum - fee;
+  const t = signed({ inputs, outputs: [{ value, script: p2pkhScript(hash160(pub)) }], expiry: 0 }, priv, pub, net);
+  return { ...t, change: { txid: t.txid, vout: 0, value } };
+}
+
+// account: { utxos: [{txid, vout, value, p2pk?}] } from the gateway. One OP_RETURN output plus change.
 // Returns { hex, txid, spent: [{txid,vout}], change: {txid,vout,value} | null }.
 export function buildTx({ priv, desc, account, payload }) {
   const net = netOf(desc);
@@ -66,6 +106,7 @@ export function buildTx({ priv, desc, account, payload }) {
   const picked = [];
   let sum = 0;
   for (const u of account.utxos) {
+    if (u.p2pk) continue; // see prepareTx
     picked.push({ txid: u.txid, vout: u.vout, value: u.value });
     sum += u.value;
     if (sum >= fee) break;
@@ -74,16 +115,6 @@ export function buildTx({ priv, desc, account, payload }) {
   const outputs = [{ value: 0, script: opReturnScript(payload) }];
   const change = sum - fee;
   if (change >= 546) outputs.push({ value: change, script: mine });
-  const tx = { inputs: picked, outputs, expiry: 0 };
-  picked.forEach((inp, i) => {
-    const sig = secp256k1.sign(sighash(tx, i, mine, inp.value, net), priv, { prehash: false, lowS: true, format: 'der' });
-    inp.scriptSig = concatBytes(push(concatBytes(sig, Uint8Array.of(1))), push(pub));
-  });
-  const raw = serialize(tx, net);
-  const txid = bytesToHex(rev(sha256(sha256(raw))));
-  return {
-    hex: bytesToHex(raw), txid,
-    spent: picked.map(({ txid, vout }) => ({ txid, vout })),
-    change: change >= 546 ? { txid, vout: 1, value: change } : null,
-  };
+  const t = signed({ inputs: picked, outputs, expiry: 0 }, priv, pub, net);
+  return { ...t, change: change >= 546 ? { txid: t.txid, vout: 1, value: change } : null };
 }

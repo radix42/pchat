@@ -2,6 +2,7 @@
 // own node once it has caught up. Until then, and for everything that isn't chain data (the public
 // directory, room creation, faucet coins, invites), calls go to the user's gateway on port 8080.
 import { itemsFromTx } from './localchain.js';
+import { isP2pk } from './pchat/chains/komodo.js';
 
 export class LocalGateway {
   // home(): the GwHttp for the user's gateway. local(chain): { ready, call(method, params), indexer } or null.
@@ -37,7 +38,7 @@ export class LocalGateway {
         const tx = await l.call('getrawtransaction', [u.txid, 1]);
         if (tx.vin?.[0]?.coinbase) continue;
       }
-      utxos.push({ txid: u.txid, vout: u.outputIndex, value: u.satoshis });
+      utxos.push({ txid: u.txid, vout: u.outputIndex, value: u.satoshis, ...(isP2pk(u.script) && { p2pk: true }) });
     }
     return { utxos };
   }
