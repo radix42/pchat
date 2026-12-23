@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createBase58check } from '@scure/base';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { address as kmdAddress, wif as kmdWif, KMD } from 'pchat-client/chains/komodo';
+import { address as kmdAddress, wif as kmdWif, isP2pk, KMD } from 'pchat-client/chains/komodo';
 import { isFrame } from 'pchat-client/frame';
 import { komodoRpc } from '../rpc.js';
 
@@ -121,8 +121,15 @@ export function createKomodo(c, { dataDir, faucet }) {
       try { const b = b58c.decode(a); return b.length === 21 && b[0] === KMD.p2pkhPrefix; } catch { return false; }
     },
     async account(address) {
-      const utxos = await call('getaddressutxos', [{ addresses: [address] }]);
-      return { utxos: utxos.map((u) => ({ txid: u.txid, vout: u.outputIndex, value: u.satoshis })) };
+      const [list, tip] = await Promise.all([call('getaddressutxos', [{ addresses: [address] }]), call('getblockcount')]);
+      const utxos = [];
+      for (const u of list) {
+        const p2pk = isP2pk(u.script); // mined coins, which the client has to sign for differently
+        // Mined coins under 101 confirmations can't be spent yet.
+        if (p2pk && tip - u.height + 1 <= 100 && (await call('getrawtransaction', [u.txid, 1])).vin?.[0]?.coinbase) continue;
+        utxos.push({ txid: u.txid, vout: u.outputIndex, value: u.satoshis, ...(p2pk && { p2pk }) });
+      }
+      return { utxos };
     },
     async broadcast(hex) {
       const txid = await call('sendrawtransaction', [hex]);
