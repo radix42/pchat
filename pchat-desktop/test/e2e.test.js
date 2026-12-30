@@ -176,3 +176,31 @@ for (const local of [true, false]) {
     assert.ok(h.every((m) => m.from === A.c.key.pubHex), 'every message carries the sender key');
   });
 }
+
+test('profiles: published by one core, read by another, replaced and cleared', { skip: !haveGateway && 'pchat-gateway is not installed' }, async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  const A = await s.core(false), B = await s.core(true);
+  const me = A.c.key.pubHex;
+  await assert.rejects(A.c.setProfile({ handle: 'jane' }), /Not enough coins/);
+  await A.c.faucet();
+  await s.mine();
+  const pic = new Uint8Array(2000).fill(0xff); // needs several transactions
+  pic.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 64, 0, 0, 0, 64]);
+  const b64 = Buffer.from(pic).toString('base64');
+  await A.c.setProfile({ handle: 'jane', avatar: b64 });
+  assert.equal((await A.c.profiles([me]))[me].handle, 'jane', 'shown before it is mined');
+  await s.mine();
+  await B.c.tick();
+  const seen = (await B.c.profiles([me]))[me];
+  assert.equal(seen.handle, 'jane');
+  assert.equal(seen.avatar, 'data:image/png;base64,' + b64);
+  assert.equal(seen.fingerprint.replace(/-/g, ''), me.slice(2, 14));
+
+  await A.c.setProfile({ handle: 'Jane Diane', avatar: null });
+  await s.mine();
+  await B.c.tick();
+  for (const k of B.c.client.known.values()) k.at = 0; // skip the one-minute cache
+  assert.deepEqual((await B.c.profiles([me]))[me], { handle: 'Jane Diane', avatar: null, fingerprint: seen.fingerprint });
+  await assert.rejects(A.c.setProfile({ avatar: Buffer.from('<svg/>').toString('base64') }), /WebP or PNG/);
+});
