@@ -385,7 +385,7 @@ function renderMsgs() {
         h('button', { onclick: async () => { try { await call('hide', S.roomId, m.id); } catch (e) { toast(e.message); } } }, 'Hide'));
     }
     list.append(h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.hidden ? ' gone' : '') + (m.pending ? ' pending' : '') },
-      mine ? null : whoEl(m.from), h('div', { class: 'body' }, body), meta));
+      whoEl(m.from), h('div', { class: 'body' }, body), meta));
   }
   if (atBottom) list.scrollTop = list.scrollHeight;
 }

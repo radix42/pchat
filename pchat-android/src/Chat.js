@@ -109,14 +109,12 @@ export default function Chat({ pc, room, back, left }) {
           const mine = m.from === me;
           return (
             <Pressable onLongPress={() => actions(m)} style={[s.card, { alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '85%', backgroundColor: mine ? c.mine : c.card }]}>
-              {!mine && (
-                <View style={[s.row, { gap: 6, marginBottom: 4 }]}>
-                  <Avatar profile={people.get(m.from)} />
-                  {/* handles aren't unique, so the key's fingerprint always stands next to one */}
-                  {!!people.get(m.from)?.handle && <Text style={[s.text, { fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>{people.get(m.from).handle}</Text>}
-                  <Text style={[s.mut, { flexShrink: 0 }]}>{fingerprint(m.from)}</Text>
-                </View>
-              )}
+              <View style={[s.row, { gap: 6, marginBottom: 4 }]}>
+                <Avatar profile={people.get(m.from)} />
+                {/* handles aren't unique, so the key's fingerprint always stands next to one */}
+                {!!people.get(m.from)?.handle && <Text style={[s.text, { fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>{people.get(m.from).handle}</Text>}
+                <Text style={[s.mut, { flexShrink: 0 }]}>{fingerprint(m.from)}</Text>
+              </View>
               <Text style={m.hidden ? s.mut : s.text}>{m.hidden ? 'Hidden by sender (still on the chain)' : m.text}</Text>
               <Text style={s.mut}>{m.pending ? 'Sending...' : m.edited ? 'Edited' : ''}</Text>
             </Pressable>
