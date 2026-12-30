@@ -74,6 +74,12 @@ or ignore them: v0.2 keeps its rooms in a new place in the vault. You can delete
   publishes, so the gateway needs `BIND_HOST=0.0.0.0`, `PUBLIC_HOST` set, and ports 19000-19001 open.
 - **Disk:** the node stores the whole pchat chain, all rooms' messages included.
 
+## Profiles
+
+**Your profile** publishes an optional handle and a small picture on the pchat chain, signed with your key. Pictures are
+cropped and shrunk to 64x64 WebP on this computer first. Handles aren't unique, so messages show the key's
+fingerprint beside them. Old handles and pictures stay on the chain after you replace them.
+
 ## Contact
 
 Jane Diane Mercer, Mercer Heavy Industries

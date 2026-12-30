@@ -58,6 +58,8 @@ app.whenReady().then(async () => {
   handle('edit', (id, ref, t) => core.edit(id, ref, t));
   handle('hide', (id, ref) => core.hide(id, ref));
   handle('invite', (id) => core.invite(id));
+  handle('profiles', (keys) => core.profiles(keys));
+  handle('setProfile', (p) => core.setProfile(p));
   handle('faucet', () => core.faucet());
 
   await createWindow();

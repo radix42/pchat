@@ -1,7 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const CALLS = ['state', 'identityCreate', 'identityRestore', 'showMnemonic', 'saveSettings', 'pickKomodod', 'directory',
-  'joinPublic', 'createRoom', 'joinInvite', 'leaveRoom', 'setMining', 'history', 'send', 'edit', 'hide', 'invite', 'faucet'];
+  'joinPublic', 'createRoom', 'joinInvite', 'leaveRoom', 'setMining', 'history', 'send', 'edit', 'hide', 'invite', 'faucet',
+  'profiles', 'setProfile'];
 const EVENTS = ['status', 'messages', 'toast'];
 
 contextBridge.exposeInMainWorld('pchat', {

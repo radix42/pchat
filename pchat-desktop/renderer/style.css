@@ -55,3 +55,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .chainbox .st.ok{color:var(--ok)}.chainbox .st.warn{color:var(--warn)}.chainbox .st.err{color:var(--err)}
 .mine-toggle{margin-left:auto;font-size:12px}
 .msg.pending{opacity:.7}
+.msg .who{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.who .handle{font:600 13px "Segoe UI",system-ui,sans-serif;color:var(--fg)}
+.fp{font:11px Consolas,monospace;color:var(--mut)}
+.avatar{flex:none;border-radius:50%;background:var(--line);color:var(--fg);display:inline-flex;align-items:center;justify-content:center;object-fit:cover;font:600 12px "Segoe UI",system-ui,sans-serif}
+.avatar.small{width:24px;height:24px}
+.avatar.large{width:64px;height:64px;font-size:26px}
