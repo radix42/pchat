@@ -144,6 +144,8 @@ export async function fakeKomodo({ faucetAddress, premine = 100_000_000_000_000,
     decoderawtransaction: ([hex]) => { const { vin, rawOutputs, ...t } = decodeTx(hex); return { ...t, vin: vin.map(({ pushes, ...v }) => v) }; },
     sendrawtransaction: ([hex]) => {
       const tx = decodeTx(hex);
+      // komodod's default relay limit for asset chains: 208 bytes of script, so 205 bytes of data.
+      if (tx.vout.some((v) => v.scriptPubKey.type === 'nulldata' && v.scriptPubKey.hex.length / 2 > 208)) throw new Error('64: scriptpubkey');
       let inSum = 0;
       for (const [n, i] of tx.vin.entries()) {
         const k = `${i.txid}:${i.vout}`;

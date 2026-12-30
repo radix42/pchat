@@ -35,6 +35,7 @@ function fakeNodes(chain, mode) {
 async function setup() {
   const { createKomodo } = await import(path.join(gwDir, 'src/chains/komodo.js'));
   const { createGateway } = await import(path.join(gwDir, 'src/server.js'));
+  const { cfg } = await import(path.join(gwDir, 'src/config.js'));
   const { openStore } = await import(path.join(gwDir, 'src/store.js'));
   const priv = secp256k1.utils.randomSecretKey();
   const pub = secp256k1.getPublicKey(priv, true);
@@ -44,7 +45,7 @@ async function setup() {
   const adapter = createKomodo({
     id: 'pchat', komodod: 'komodod', acName: 'PCHATTEST', acSupply: 1000000000, acReward: 100000000, acBlocktime: 10,
     rpcUser: 'u', rpcPass: 'p', rpcBase: chain.port, p2pBase: 19000, bindHost: '127.0.0.1', publicHost: '198.51.100.7',
-    readyHeight: 101, extraFlags: [], maxPayload: 512, window: 360, drip: 10, pollMs: 50, startHeight: 1,
+    readyHeight: 101, extraFlags: [], maxPayload: cfg.pchat.maxPayload, window: 360, drip: 10, pollMs: 50, startHeight: 1,
   }, { dataDir, faucet });
   const gw = createGateway({ adapters: [adapter], store: openStore(dataDir), dataDir, cooldownMs: 0, autoIndex: false });
   await new Promise((ok) => gw.server.listen(0, '127.0.0.1', ok));

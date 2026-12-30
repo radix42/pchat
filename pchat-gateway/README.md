@@ -45,7 +45,7 @@ reached (about 17 minutes at 10-second blocks). To run without a chain, leave it
 | `ETH_RPC_URL` | (required for Sepolia) | Alchemy URL, or a local Helios RPC that checks the provider's answers |
 | `ETH_INBOX` | `0x7063686174000000000000000000000000000000` | Address messages are sent to |
 | `ETH_DRIP_WEI` | 2000000000000000 (0.002 ETH) | |
-| `*_MAX_PAYLOAD` | pchat 512, BTC 80, ETH 1024 | Bytes per transaction; longer messages are split |
+| `*_MAX_PAYLOAD` | pchat 200, BTC 80, ETH 1024 | Bytes per transaction; longer messages are split |
 | `*_WINDOW` | pchat 360, BTC 6, ETH 300 blocks | Private-room tag rotation (about an hour each) |
 | `BTC_START_HEIGHT` / `ETH_START_BLOCK` | the tip at first start | Where indexing begins |
 
@@ -79,7 +79,8 @@ Private rooms are never registered with the gateway. It only sees rotating tags 
   backends, and the asset chain's frame reader against komodod's JSON shape. Run `scripts/smoke.js` on each chain.
 - **Asset chain:** the Komodo transaction builder is byte-for-byte the v0.1 one that passed on a live chain, but
   this is a new chain (`-ac_reward` added, 1B supply). Check the premine lands on the faucet key and that
-  `PCHAT_MAX_PAYLOAD=512` relays on your komodod build.
+  a long message relays. komodod refuses more than 205 bytes of data per transaction by default
+  (`64: scriptpubkey`), so keep `PCHAT_MAX_PAYLOAD` at 200 unless every node runs with a larger `-datacarriersize`.
 - **Bitcoin:** 80 bytes per transaction is the conservative default. Nodes on Bitcoin Core 30 or later relay much
   larger OP_RETURNs; raise `BTC_MAX_PAYLOAD` only after a larger test message confirms on testnet4.
 - **Ethereum:** sender public keys come from `eth_getRawTransactionByHash`. If your RPC lacks it, messages
