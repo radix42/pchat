@@ -3,12 +3,15 @@ import { kindOf } from './chains/index.js';
 import { makeFrames, parseFrame, assemble, encodeMessage, decodeMessage, hex, SEALED } from './frame.js';
 import { publicTag, privateTag, privateTags, windowOf, newRoomId, newRoomKey } from './tags.js';
 import { seal, open } from './seal.js';
+import { profileTag, isPubkey, cleanHandle, avatarType, foldProfile, emptyProfile, MAX_HANDLE, MAX_AVATAR, MAX_AVATAR_SIDE } from './profile.js';
 
 const b64url = {
   encode: (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
   decode: (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))),
 };
 const SPENT_TTL = 15 * 60_000;
+const PROFILE_TTL = 60_000; // how long a profile is reused before asking the chain again
+const PROFILE_OVERLAP = 100; // blocks read again on each refresh, for late chunks and short reorgs
 
 // store: anything with get(key) / set(key, value) (sync or async). It holds the joined rooms, including
 // private room keys, so back it with the Keychain/Keystore (mobile) or OS credential store (desktop).
@@ -20,6 +23,7 @@ export class PchatClient {
     this.key = key;
     this.store = store;
     this.descs = null;
+    this.known = new Map(); // "chainId:pubkey" -> { base, view, height, at }: profiles already read
     this.local = new Map(); // chainId -> { spent: Map("txid:vout" -> time), change: [], nonce, nonceAt }
   }
 
@@ -135,7 +139,6 @@ export class PchatClient {
   async send(roomId, text, { type = 'text', ref = null } = {}) {
     const r = await this.room(roomId);
     const desc = await this.chain(r.chain);
-    const kind = kindOf(desc);
     let msg = encodeMessage({ type, ref, content: text });
     let tag;
     const sealed = r.type === 'private';
@@ -146,9 +149,16 @@ export class PchatClient {
     } else {
       tag = publicTag(r.id);
     }
-    const frames = makeFrames({ tag, sealed, data: msg, maxPayload: desc.maxPayload });
-    let acct = await this.account(r.chain), first = null;
-    const loc = this.localOf(r.chain);
+    return this.publish(r.chain, { tag, sealed, data: msg });
+  }
+
+  // Signs and broadcasts one encoded message, split over as many transactions as the chain needs.
+  async publish(chainId, { tag, sealed, data }) {
+    const desc = await this.chain(chainId);
+    const kind = kindOf(desc);
+    const frames = makeFrames({ tag, sealed, data, maxPayload: desc.maxPayload });
+    let acct = await this.account(chainId), first = null;
+    const loc = this.localOf(chainId);
     const spend = (t) => { // use the new change next, and never offer the spent coins again
       const used = new Set(t.spent.map((s) => `${s.txid}:${s.vout}`));
       for (const k of used) loc.spent.set(k, Date.now());
@@ -156,10 +166,10 @@ export class PchatClient {
       if (t.change) { acct.utxos.push(t.change); loc.change.push({ ...t.change, at: Date.now() }); }
     };
     const pre = kind.prepareTx?.({ priv: this.key.priv, desc, account: acct, count: frames.length });
-    if (pre) { await this.gw.broadcast(r.chain, pre.hex); spend(pre); }
+    if (pre) { await this.gw.broadcast(chainId, pre.hex); spend(pre); }
     for (const payload of frames) {
       const t = kind.buildTx({ priv: this.key.priv, desc, account: acct, payload });
-      await this.gw.broadcast(r.chain, t.hex);
+      await this.gw.broadcast(chainId, t.hex);
       first ||= t.txid;
       if (desc.kind === 'ethereum') {
         acct = { ...acct, nonce: String(t.nonce) };
@@ -173,6 +183,68 @@ export class PchatClient {
   reply(id, ref, text) { return this.send(id, text, { type: 'reply', ref }); }
   edit(id, ref, text) { return this.send(id, text, { type: 'edit', ref }); }
   hide(id, ref) { return this.send(id, '', { type: 'hide', ref }); }
+
+  // ---- profiles (see profile.js) ----
+  // Publishes this key's handle, or clears it with ''. Public and permanent: old ones stay on the chain.
+  async setHandle(chainId, handle) {
+    const h = cleanHandle(handle);
+    if (h === null) throw new Error(`Handles can be up to ${MAX_HANDLE} characters`);
+    if (!h && String(handle ?? '').trim()) throw new Error('That handle has no visible characters');
+    return this.setProfilePart(chainId, 'handle', h);
+  }
+  // Publishes this key's avatar (WebP or PNG bytes), or clears it with null.
+  async setAvatar(chainId, bytes) {
+    const b = bytes || new Uint8Array(0);
+    if (b.length && !avatarType(b)) throw new Error(`Avatars must be still WebP or PNG images, up to ${MAX_AVATAR} bytes and ${MAX_AVATAR_SIDE}x${MAX_AVATAR_SIDE} pixels`);
+    return this.setProfilePart(chainId, 'avatar', b);
+  }
+  async setProfilePart(chainId, type, content) {
+    const txid = await this.publish(chainId, { tag: profileTag(this.key.pubHex), sealed: false, data: encodeMessage({ type, content }) });
+    const k = this.known.get(`${chainId}:${this.key.pubHex}`);
+    if (k) k.at = 0; // read it again next time
+    return txid;
+  }
+
+  // Map(pubkey -> { handle, avatar }) for the given keys; avatar is a data: URL. Either is null when not set.
+  async profiles(chainId, pubkeys) {
+    const keys = [...new Set(pubkeys)].filter(isPubkey);
+    const now = Date.now();
+    const id = (p) => `${chainId}:${p}`;
+    const stale = keys.filter((p) => !(now - this.known.get(id(p))?.at < PROFILE_TTL));
+    const fresh = stale.filter((p) => !this.known.has(id(p)));
+    const again = stale.filter((p) => this.known.has(id(p)));
+    if (stale.length) {
+      const tip = await this.tip(chainId);
+      if (fresh.length) await this.readProfiles(chainId, fresh, 0, tip, now);
+      if (again.length) {
+        const from = Math.min(...again.map((p) => this.known.get(id(p)).height)) - PROFILE_OVERLAP;
+        await this.readProfiles(chainId, again, Math.max(0, from), tip, now);
+      }
+    }
+    return new Map(keys.map((p) => { const { handle, avatar } = this.known.get(id(p)).view; return [p, { handle, avatar }]; }));
+  }
+  async profile(chainId, pubkey = this.key.pubHex) { return (await this.profiles(chainId, [pubkey])).get(pubkey); }
+
+  async readProfiles(chainId, pubkeys, from, tip, now) {
+    const owner = new Map(pubkeys.map((p) => [profileTag(p), p]));
+    const mine = new Map(pubkeys.map((p) => [p, []]));
+    for (const it of await this.gw.messages(chainId, [...owner.keys()], from)) {
+      const frame = parseFrame(hex.decode(it.frame));
+      const p = frame && owner.get(frame.tag);
+      if (!p || it.sender?.pubkey !== p || frame.flags & SEALED) continue; // only the key's owner sets its profile
+      mine.get(p).push({ ...it, frame });
+    }
+    for (const [p, items] of mine) {
+      const updates = [];
+      for (const m of assemble(items)) {
+        const msg = decodeMessage(m.data);
+        if (msg) updates.push({ ...msg, height: m.height ?? null });
+      }
+      // Pending updates are shown but not kept, so one that never confirms disappears again.
+      const base = foldProfile(this.known.get(`${chainId}:${p}`)?.base || emptyProfile(), updates.filter((u) => u.height !== null));
+      this.known.set(`${chainId}:${p}`, { base, view: foldProfile(base, updates.filter((u) => u.height === null)), height: tip, at: now });
+    }
+  }
 
   // Map(tag -> epoch | null) of every tag the room may have used between two heights.
   async tagsFor(r, from, to) {
@@ -200,7 +272,7 @@ export class PchatClient {
         if (!data) continue; // wrong key or tampered
       }
       const msg = decodeMessage(data);
-      if (!msg) continue;
+      if (!msg || msg.type === 'handle' || msg.type === 'avatar') continue; // profiles don't belong in rooms
       out.push({
         id: m.txid, from: m.sender?.pubkey || m.sender?.address, address: m.sender?.address,
         time: m.time ?? null, height: m.height ?? null, pending: m.height == null,
