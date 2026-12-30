@@ -11,7 +11,9 @@
 //   T            1 byte    type in the low 7 bits; 0x80 set when a ref follows
 //   ts           4 bytes   sender's clock, unix seconds, big-endian (display only)
 //   [ref]        32 bytes  txid this message replies to, edits or hides
-//   content      rest      UTF-8 text (or a media reference)
+//   content      rest      UTF-8 text (or a media reference); image bytes for an avatar
+//
+// handle and avatar messages go under a key's profile tag, never a room's (see profile.js).
 
 export const MAGIC = Uint8Array.of(0x70, 0x63);
 export const VERSION = 2;
@@ -19,7 +21,7 @@ export const SEALED = 1;
 export const CHUNKED = 2;
 export const HEADER = 11;
 export const CHUNK_HEADER = HEADER + 6;
-export const TYPES = ['text', 'reply', 'edit', 'hide', 'media', 'key'];
+export const TYPES = ['text', 'reply', 'edit', 'hide', 'media', 'key', 'handle', 'avatar'];
 
 const enc = new TextEncoder();
 const dec = new TextDecoder('utf-8', { fatal: true });
@@ -83,6 +85,7 @@ export function decodeMessage(b) {
     ref = hexOf(b.subarray(5, 37));
     o = 37;
   }
+  if (type === 'avatar') return { type, ts, ref, text: '', bytes: b.slice(o) };
   let text;
   try { text = dec.decode(b.subarray(o)); } catch { return null; }
   return { type, ts, ref, text };
