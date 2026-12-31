@@ -1,5 +1,5 @@
 'use strict';
-const S = { st: null, view: 'welcome', roomId: null, msgs: [], dir: null };
+const S = { st: null, view: 'welcome', roomId: null, msgs: [], dir: null, profiles: {} };
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -33,6 +33,43 @@ function coinText(r) {
   return ` · ${coin(spendable)} coins` + (immature ? ` (+${coin(immature)} maturing)` : '');
 }
 const short = (a) => (a ? a.slice(0, 8) : '?');
+
+// ---- profiles ----
+// A key's picture, or a circle with the first letter of its handle. The image source is a checked data: URL.
+function avatarEl(p, size = 'small') {
+  return p?.avatar
+    ? h('img', { class: `avatar ${size}`, src: p.avatar, alt: '' })
+    : h('span', { class: `avatar ${size}`, 'aria-hidden': 'true' }, p?.handle ? [...p.handle][0].toUpperCase() : '');
+}
+// Handles aren't unique, so the key's fingerprint always stands next to one.
+function whoEl(pubkey) {
+  const p = S.profiles[pubkey];
+  return h('div', { class: 'who', title: pubkey || '' }, avatarEl(p),
+    p?.handle ? h('bdi', { class: 'handle' }, p.handle) : null, h('span', { class: 'fp' }, p?.fingerprint || short(pubkey)));
+}
+async function loadProfiles(keys) {
+  try { Object.assign(S.profiles, await call('profiles', [...new Set(keys)].filter(Boolean))); return true; } catch { return false; } // names are a nicety; messages still show
+}
+const readFile = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error("Can't read that file.")); r.readAsDataURL(f); });
+
+// Any picture the app can open -> its middle square as a 64x64 WebP of at most 4096 bytes (base64).
+// Redrawing also drops metadata such as the place a photo was taken.
+async function shrink(file) {
+  const img = new Image();
+  img.src = await readFile(file);
+  try { await img.decode(); } catch { throw new Error("That file isn't a picture pchat can open."); }
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 64, 64);
+  for (const q of [0.85, 0.7, 0.5, 0.3, 0.1]) {
+    const b64 = c.toDataURL('image/webp', q).split(',')[1];
+    if (b64.length * 3 / 4 <= 4096) return b64;
+  }
+  throw new Error('That picture is too detailed to shrink. Try another one.');
+}
 
 // Status of this computer's node for the pchat chain (one node serves every room).
 function statusText(r) {
@@ -70,6 +107,7 @@ function renderSide() {
     h('button', { onclick: () => show('browse') }, 'Browse public rooms'),
     h('button', { onclick: () => show('join') }, 'Join with invite link'),
     h('button', { onclick: () => show('new') }, 'New room'),
+    h('button', { onclick: () => show('profile') }, 'Your profile'),
     h('button', { onclick: () => show('settings') }, 'Settings'));
   const list = h('div', { class: 'rooms' });
   if (!st.rooms.length) list.append(h('p', { class: 'mut', style: 'padding:8px' }, 'No rooms yet. Browse public rooms or paste an invite link.'));
@@ -93,7 +131,7 @@ function render() {
   const main = document.getElementById('main');
   main.replaceChildren();
   if (!S.st.hasKey) return main.append(viewSetup());
-  const v = { welcome: viewWelcome, browse: viewBrowse, join: viewJoin, new: viewNew, settings: viewSettings, chat: viewChat }[S.view] || viewWelcome;
+  const v = { welcome: viewWelcome, browse: viewBrowse, join: viewJoin, new: viewNew, settings: viewSettings, profile: viewProfile, chat: viewChat }[S.view] || viewWelcome;
   main.append(v());
 }
 
@@ -189,6 +227,48 @@ function viewNew() {
     } }, 'Create room'), gws.length ? '' : h('span', { class: 'warn' }, ' Add a gateway in Settings first.')));
 }
 
+function viewProfile() {
+  const me = S.st.pubkey;
+  const box = h('div', { class: 'pad' }, h('h1', {}, 'Your profile'), h('p', { class: 'mut' }, 'Loading…'));
+  (async () => {
+    const loaded = await loadProfiles([me]);
+    const cur = S.profiles[me] || {};
+    let picked; // undefined: unchanged, null: remove, else base64
+    const handle = h('input', { type: 'text', maxlength: '64', autocomplete: 'off', placeholder: 'No handle' });
+    handle.value = cur.handle || '';
+    const pic = h('div', {}, avatarEl(cur, 'large'));
+    const msg = h('p', { class: loaded ? 'mut' : 'warn' }, loaded ? '' : "Couldn't read your current profile.");
+    const fail = (e) => { msg.className = 'err'; msg.textContent = e.message; };
+    const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+      try {
+        if (!file.files[0]) return;
+        picked = await shrink(file.files[0]);
+        pic.replaceChildren(avatarEl({ avatar: 'data:image/webp;base64,' + picked }, 'large'));
+        msg.textContent = '';
+      } catch (e) { fail(e); }
+      file.value = '';
+    } });
+    const save = h('button', { class: 'go', onclick: async () => {
+      const change = {};
+      if (handle.value.trim() !== (cur.handle || '')) change.handle = handle.value;
+      if (picked !== undefined) change.avatar = picked;
+      if (!Object.keys(change).length) { msg.className = 'mut'; msg.textContent = 'Nothing to change.'; return; }
+      save.disabled = true;
+      try { await call('setProfile', change); toast('Profile sent to the chain.'); if (S.view === 'profile') show('profile'); }
+      catch (e) { fail(e); save.disabled = false; }
+    } }, 'Publish');
+    box.replaceChildren(h('h1', {}, 'Your profile'),
+      h('p', { class: 'mut' }, 'Optional. Your handle and picture are public and permanent: you can replace them, but old ones stay on the chain. They also put a name on your key everywhere it is used, including your activity in private rooms, though not what you say there.'),
+      h('p', { class: 'mut' }, "Handles aren't unique. People can tell you apart by your key's fingerprint: ", h('span', { class: 'fp' }, cur.fingerprint || short(me))),
+      h('h2', {}, 'Handle'), handle,
+      h('h2', {}, 'Picture'),
+      h('div', { class: 'row' }, pic, file, h('button', { onclick: () => file.click() }, 'Choose picture…'),
+        h('button', { onclick: () => { picked = null; pic.replaceChildren(avatarEl({ handle: handle.value }, 'large')); } }, 'Remove')),
+      msg, save);
+  })();
+  return box;
+}
+
 function viewSettings() {
   const s = S.st.settings, c = S.st.setup;
   const gws = h('textarea', { placeholder: 'one gateway per line, e.g. 203.0.113.10', spellcheck: 'false' });
@@ -281,6 +361,7 @@ async function loadMsgs() {
     if (S.view !== 'chat' || S.roomId !== id) return;
     S.msgs = msgs;
     renderMsgs();
+    if (await loadProfiles(msgs.map((m) => m.from)) && S.view === 'chat' && S.roomId === id) renderMsgs();
   } catch (e) {
     const list = document.getElementById('msgs');
     if (list && !S.msgs.length) list.replaceChildren(h('p', { class: 'mut' }, `Can't load messages yet: ${e.message}`));
@@ -304,7 +385,7 @@ function renderMsgs() {
         h('button', { onclick: async () => { try { await call('hide', S.roomId, m.id); } catch (e) { toast(e.message); } } }, 'Hide'));
     }
     list.append(h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.hidden ? ' gone' : '') + (m.pending ? ' pending' : '') },
-      mine ? null : h('div', { class: 'who' }, short(m.from)), h('div', { class: 'body' }, body), meta));
+      whoEl(m.from), h('div', { class: 'body' }, body), meta));
   }
   if (atBottom) list.scrollTop = list.scrollHeight;
 }

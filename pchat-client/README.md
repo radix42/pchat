@@ -35,6 +35,21 @@ The default is an in-memory Map.
   which changes every `window` blocks, and their type, time, reply reference and text are all sealed with
   XChaCha20-Poly1305. Tag and sealing keys are derived from the room key with HKDF.
 
+## Profiles
+
+```js
+await pc.setHandle('pchat', 'jane');                 // '' clears it
+await pc.setAvatar('pchat', webpBytes);              // WebP or PNG, up to 4096 bytes and 128x128; null clears it
+const people = await pc.profiles('pchat', pubkeys);  // Map(pubkey -> { handle, avatar }); avatar is a data: URL
+```
+
+- `handle` and `avatar` messages go under a tag made from the key: `SHA-256("pchat/profile/" + pubkey)`, first 8 bytes.
+  Anyone can post there, so readers ignore everything not signed by that key. The newest valid one wins, by chain order.
+- **Handles are not unique.** Always show `fingerprint(pubkey)` (12 hex digits) beside one.
+- **Public and permanent.** Replaced handles and avatars stay on the chain, and a profile names its key everywhere,
+  including on transactions in private rooms (not what they say).
+- Profiles are cached for a minute. The gateway needs no changes, and older apps ignore these messages.
+
 ## Modules
 
 | File | Job |
@@ -43,6 +58,7 @@ The default is an in-memory Map.
 | `frame.js` | Wire format: frames, chunking, reassembly, message encoding |
 | `tags.js` | Public and rotating private tags, key derivation |
 | `seal.js` | Encryption for private rooms |
+| `profile.js` | Handles, avatars and key fingerprints |
 | `chains/komodo.js` | Asset chain transactions (Sapling v4, ZIP-243) |
 | `chains/bitcoin.js` | Bitcoin P2WPKH transactions (@scure/btc-signer) |
 | `chains/ethereum.js` | Ethereum EIP-1559 transactions to the inbox (micro-eth-signer) |

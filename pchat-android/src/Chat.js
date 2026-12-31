@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, FlatList, Alert, Share } from 'react-native';
 import { useTheme } from './theme';
+import Avatar from './Avatar';
+import { fingerprint } from './pchat/profile';
 
 const coins = (sat) => (sat / 1e8).toFixed(sat % 1e6 === 0 ? 2 : 4).replace(/\.?0+$/, '') || '0';
 
 export default function Chat({ pc, room, back, left }) {
   const { s, c } = useTheme();
   const [msgs, setMsgs] = useState([]);
+  const [people, setPeople] = useState(new Map()); // public key -> { handle, avatar }
   const [text, setText] = useState('');
   const [editing, setEditing] = useState(null);
   const [err, setErr] = useState('');
@@ -21,6 +24,7 @@ export default function Chat({ pc, room, back, left }) {
     try {
       const list = await pc.history(room.id);
       setMsgs(list.reverse());
+      pc.profiles(room.chain, list.map((m) => m.from)).then(setPeople).catch(() => {}); // messages still show without names
       setBal(await pc.balance(room.chain));
     } catch (e) { setErr(e.message); }
     loading.current = false;
@@ -98,13 +102,19 @@ export default function Chat({ pc, room, back, left }) {
         style={{ flex: 1 }}
         contentContainerStyle={{ padding: 12 }}
         data={msgs}
+        extraData={people}
         keyExtractor={(m) => m.id}
         ListEmptyComponent={<Text style={[s.mut, { textAlign: 'center' }]}>No messages yet.</Text>}
         renderItem={({ item: m }) => {
           const mine = m.from === me;
           return (
             <Pressable onLongPress={() => actions(m)} style={[s.card, { alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '85%', backgroundColor: mine ? c.mine : c.card }]}>
-              {!mine && <Text style={s.mut}>{(m.from || '?').slice(0, 10)}</Text>}
+              <View style={[s.row, { gap: 6, marginBottom: 4 }]}>
+                <Avatar profile={people.get(m.from)} />
+                {/* handles aren't unique, so the key's fingerprint always stands next to one */}
+                {!!people.get(m.from)?.handle && <Text style={[s.text, { fontWeight: '600', flexShrink: 1 }]} numberOfLines={1}>{people.get(m.from).handle}</Text>}
+                <Text style={[s.mut, { flexShrink: 0 }]}>{fingerprint(m.from)}</Text>
+              </View>
               <Text style={m.hidden ? s.mut : s.text}>{m.hidden ? 'Hidden by sender (still on the chain)' : m.text}</Text>
               <Text style={s.mut}>{m.pending ? 'Sending...' : m.edited ? 'Edited' : ''}</Text>
             </Pressable>

@@ -3,7 +3,7 @@ import { View, Text, TextInput, Pressable, FlatList, Switch } from 'react-native
 import { CHAIN } from './config';
 import { useTheme } from './theme';
 
-export default function Home({ pc, rooms, reload, open, joinLink }) {
+export default function Home({ pc, rooms, reload, open, joinLink, openProfile }) {
   const { s, c } = useTheme();
   const [tab, setTab] = useState('mine');
   const [dir, setDir] = useState([]);
@@ -49,7 +49,10 @@ export default function Home({ pc, rooms, reload, open, joinLink }) {
     <View style={[s.screen, s.pad]}>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <Text style={s.h1}>pchat</Text>
+        <View style={[s.row, { gap: 16 }]}>
+        <Pressable onPress={openProfile}><Text style={s.mut}>Your profile</Text></Pressable>
         <Pressable onPress={() => setPhrase(!phrase)}><Text style={s.mut}>{phrase ? 'Hide phrase' : 'Recovery phrase'}</Text></Pressable>
+        </View>
       </View>
       {phrase && <View style={[s.card, { marginTop: 8 }]}><Text style={s.text} selectable>{pc.key.toMnemonic()}</Text></View>}
       <View style={[s.row, { marginVertical: 12 }]}>

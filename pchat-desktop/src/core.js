@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PchatClient, Key } from './pchat/index.js';
+import { avatarBytes, fingerprint } from './pchat/profile.js';
 import { NodeManager } from './nodes.js';
 import { Indexer } from './indexer.js';
 import { localChainAdapter } from './localchain.js';
@@ -260,6 +261,27 @@ export class PchatCore {
     this.need();
     const r = await this.client.fund(CHAIN);
     if (r?.error) throw err(`The faucet said: ${r.error}`);
+    return true;
+  }
+
+  // ---- profiles -----------------------------------------------------------------------------------
+  // { pubkey: { handle, avatar, fingerprint } } for each key; avatar is a checked data: URL or null.
+  async profiles(pubkeys) {
+    this.need();
+    const found = await this.client.profiles(CHAIN, (Array.isArray(pubkeys) ? pubkeys : []).slice(0, 1000));
+    return Object.fromEntries([...found].map(([p, v]) => [p, { ...v, fingerprint: fingerprint(p) }]));
+  }
+  // Publishes only what is given: handle ('' clears it) and/or avatar (base64 image, null clears it).
+  async setProfile({ handle, avatar } = {}) {
+    this.need();
+    try {
+      if (handle !== undefined) await this.client.setHandle(CHAIN, String(handle));
+      if (avatar !== undefined) await this.client.setAvatar(CHAIN, avatar === null ? null : avatarBytes(String(avatar)));
+    } catch (e) {
+      if (e.code === 'FUNDS') throw err('Not enough coins to publish. Open a room and choose Get coins, or wait for mined coins to mature.');
+      throw e;
+    }
+    this.fresh = true;
     return true;
   }
 

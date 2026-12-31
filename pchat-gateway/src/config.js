@@ -29,7 +29,9 @@ export const cfg = {
     publicHost: env.PUBLIC_HOST || '127.0.0.1', // address desktop nodes are told to connect to
     readyHeight: num(env.READY_HEIGHT, 101), // the premine matures after 100 blocks
     extraFlags: (env.KOMODOD_FLAGS || '').split(' ').filter(Boolean),
-    maxPayload: num(env.PCHAT_MAX_PAYLOAD, 512),
+    // komodod relays at most 208 bytes of OP_RETURN script on asset chains (205 of data) unless every node
+    // on the chain, desktops included, runs with a larger -datacarriersize.
+    maxPayload: num(env.PCHAT_MAX_PAYLOAD, 200),
     window: num(env.PCHAT_WINDOW, 360), // blocks per private-tag window (1 hour at 10 s blocks)
     drip: num(env.PCHAT_DRIP, 10), // coins
     pollMs: num(env.PCHAT_POLL_MS, 2000),

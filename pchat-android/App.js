@@ -8,6 +8,7 @@ import { useTheme } from './src/theme';
 import Setup from './src/Setup';
 import Home from './src/Home';
 import Chat from './src/Chat';
+import Profile from './src/Profile';
 import KeyboardLift from './src/KeyboardLift';
 
 function Root() {
@@ -16,6 +17,7 @@ function Root() {
   const [pc, setPc] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [cur, setCur] = useState(null);
+  const [profile, setProfile] = useState(false); // showing the profile screen
   const [note, setNote] = useState('');
 
   const start = useCallback(async (key) => {
@@ -53,9 +55,13 @@ function Root() {
   }, [pc, joinLink]);
 
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (cur) { setCur(null); return true; } return false; });
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (cur) { setCur(null); return true; }
+      if (profile) { setProfile(false); return true; }
+      return false;
+    });
     return () => sub.remove();
-  }, [cur]);
+  }, [cur, profile]);
 
   if (phase === 'loading') return <View style={[s.screen, { justifyContent: 'center' }]}><ActivityIndicator /></View>;
   if (phase === 'setup') return <Setup onKey={onKey} />;
@@ -64,7 +70,8 @@ function Root() {
       {!!note && <Text style={[s.err, { paddingHorizontal: 16 }]} onPress={() => setNote('')}>{note}</Text>}
       {cur
         ? <Chat pc={pc} room={cur} back={() => setCur(null)} left={async () => { setCur(null); await reload(); }} />
-        : <Home pc={pc} rooms={rooms} reload={reload} open={setCur} joinLink={joinLink} />}
+        : profile ? <Profile pc={pc} back={() => setProfile(false)} />
+        : <Home openProfile={() => setProfile(true)} pc={pc} rooms={rooms} reload={reload} open={setCur} joinLink={joinLink} />}
     </View>
   );
 }

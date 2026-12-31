@@ -7,6 +7,7 @@
     ".": "./src/index.js",
     "./frame": "./src/frame.js",
     "./tags": "./src/tags.js",
+    "./profile": "./src/profile.js",
     "./keys": "./src/keys.js",
     "./chains/*": "./src/chains/*.js"
   },

@@ -9,12 +9,13 @@ In this version every room is created on the **pchat asset chain** (`CHAIN` in `
 - **Home:** your rooms, the public room directory, create a room (public or private), paste an invite link.
 - **Chat:** live messages, send, edit or hide your own (long-press a message), invite to private rooms, your coin
   balance with a Get coins button when it runs low, leave the room (long-press the room name).
+- **Your profile:** publish an optional handle and a small picture, replace them, or remove them.
 - Opening a `pchat://join/...` link redeems the single-use invite and enters the room.
 
 ## Run
 
 1. `npm install` (delete the old `node_modules` and `package-lock.json` first; v0.2 changes the crypto libraries)
-2. `npx expo install react react-native expo-secure-store expo-build-properties react-native-get-random-values react-native-url-polyfill react-native-safe-area-context fast-text-encoding`
+2. `npx expo install react react-native expo-secure-store expo-build-properties expo-image-picker expo-image-manipulator react-native-get-random-values react-native-url-polyfill react-native-safe-area-context fast-text-encoding`
    (this picks the versions that match your Expo SDK, so don't edit those by hand)
 3. Start the gateway and set `GATEWAY_URL` in `src/config.js` (the emulator reaches your machine at `10.0.2.2`).
 4. `npx expo run:android` (a development build, so the `pchat://` scheme works; Expo Go will not handle it).

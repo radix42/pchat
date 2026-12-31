@@ -35,6 +35,7 @@ function fakeNodes(chain, mode) {
 async function setup() {
   const { createKomodo } = await import(path.join(gwDir, 'src/chains/komodo.js'));
   const { createGateway } = await import(path.join(gwDir, 'src/server.js'));
+  const { cfg } = await import(path.join(gwDir, 'src/config.js'));
   const { openStore } = await import(path.join(gwDir, 'src/store.js'));
   const priv = secp256k1.utils.randomSecretKey();
   const pub = secp256k1.getPublicKey(priv, true);
@@ -44,7 +45,7 @@ async function setup() {
   const adapter = createKomodo({
     id: 'pchat', komodod: 'komodod', acName: 'PCHATTEST', acSupply: 1000000000, acReward: 100000000, acBlocktime: 10,
     rpcUser: 'u', rpcPass: 'p', rpcBase: chain.port, p2pBase: 19000, bindHost: '127.0.0.1', publicHost: '198.51.100.7',
-    readyHeight: 101, extraFlags: [], maxPayload: 512, window: 360, drip: 10, pollMs: 50, startHeight: 1,
+    readyHeight: 101, extraFlags: [], maxPayload: cfg.pchat.maxPayload, window: 360, drip: 10, pollMs: 50, startHeight: 1,
   }, { dataDir, faucet });
   const gw = createGateway({ adapters: [adapter], store: openStore(dataDir), dataDir, cooldownMs: 0, autoIndex: false });
   await new Promise((ok) => gw.server.listen(0, '127.0.0.1', ok));
@@ -176,3 +177,31 @@ for (const local of [true, false]) {
     assert.ok(h.every((m) => m.from === A.c.key.pubHex), 'every message carries the sender key');
   });
 }
+
+test('profiles: published by one core, read by another, replaced and cleared', { skip: !haveGateway && 'pchat-gateway is not installed' }, async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  const A = await s.core(false), B = await s.core(true);
+  const me = A.c.key.pubHex;
+  await assert.rejects(A.c.setProfile({ handle: 'jane' }), /Not enough coins/);
+  await A.c.faucet();
+  await s.mine();
+  const pic = new Uint8Array(2000).fill(0xff); // needs several transactions
+  pic.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 64, 0, 0, 0, 64]);
+  const b64 = Buffer.from(pic).toString('base64');
+  await A.c.setProfile({ handle: 'jane', avatar: b64 });
+  assert.equal((await A.c.profiles([me]))[me].handle, 'jane', 'shown before it is mined');
+  await s.mine();
+  await B.c.tick();
+  const seen = (await B.c.profiles([me]))[me];
+  assert.equal(seen.handle, 'jane');
+  assert.equal(seen.avatar, 'data:image/png;base64,' + b64);
+  assert.equal(seen.fingerprint.replace(/-/g, ''), me.slice(2, 14));
+
+  await A.c.setProfile({ handle: 'Jane Diane', avatar: null });
+  await s.mine();
+  await B.c.tick();
+  for (const k of B.c.client.known.values()) k.at = 0; // skip the one-minute cache
+  assert.deepEqual((await B.c.profiles([me]))[me], { handle: 'Jane Diane', avatar: null, fingerprint: seen.fingerprint });
+  await assert.rejects(A.c.setProfile({ avatar: Buffer.from('<svg/>').toString('base64') }), /WebP or PNG/);
+});
