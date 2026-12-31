@@ -1,6 +1,6 @@
 {
   "name": "pchat-desktop",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "description": "pchat desktop app: runs a local node for the pchat chain and mines blocks for it",
   "author": "pchat",
